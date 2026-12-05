@@ -198,7 +198,8 @@ QJsonObject catalogRecord(EntityType type, qint64 id) {
         return {};
     SearchCriteria c;
     c.values.insert("search", QString::number(id));
-    for (const auto &o : Catalog::instance().search(type, c, 50))
+    const QList<QJsonObject> found = Catalog::instance().search(type, c, 50);
+    for (const auto &o : found)
         if (i64(o.value("id")) == id)
             return o;
     return {};
@@ -218,13 +219,14 @@ QString spellLink(qint64 id) {
 
 QString npcLink(qint64 npcId) {
     const QString key = QString::number(npcId);
-    for (const auto &o : [&] {
-             if (!Catalog::instance().isAvailable(schema::entity(EntityType::Npc).endpoint))
-                 return QList<QJsonObject>();
-             SearchCriteria c;
-             c.values.insert("search", key);
-             return Catalog::instance().search(EntityType::Npc, c, 50);
-         }())
+    const QList<QJsonObject> found = [&] {
+        if (!Catalog::instance().isAvailable(schema::entity(EntityType::Npc).endpoint))
+            return QList<QJsonObject>();
+        SearchCriteria c;
+        c.values.insert("search", key);
+        return Catalog::instance().search(EntityType::Npc, c, 50);
+    }();
+    for (const auto &o : found)
         if (o.value("key").toString() == key && !o.value("name").toString().isEmpty())
             return link("npckey/" + key, esc(o.value("name").toString()));
     return link("npckey/" + key, tr("NPC %1").arg(npcId));
@@ -265,8 +267,7 @@ QString objectiveKillsTable(const QJsonArray &kills, bool forQuest, const QStrin
         QString objective = QString::number(obj);
         if (obj >= 1 && obj <= objectiveTexts.size() && !objectiveTexts[obj - 1].isEmpty())
             objective = esc(objectiveTexts[obj - 1]);
-        h += "<tr>" +
-             td(forQuest ? npcLink(i64(k.value("npc_id"))) : questLink(i64(k.value("quest_id")))) +
+        h += "<tr>" + td(forQuest ? npcLink(i64(k.value("npc_id"))) : questLink(i64(k.value("quest_id")))) +
              td(objective) + td(QLocale().toString(i64(k.value("kills"))), true) + "</tr>";
     }
     return h + "</table>";
@@ -279,10 +280,8 @@ QJsonArray spotsAsSpawns(const QJsonObject &spots) {
         const QJsonObject cells = m.value().toObject();
         for (auto c = cells.begin(); c != cells.end(); ++c) {
             const int cell = c.key().toInt();
-            out.append(QJsonObject{{"map_id", m.key().toInt()},
-                                   {"x", cell / 100},
-                                   {"y", cell % 100},
-                                   {"count", c.value().toInt()}});
+            out.append(QJsonObject{
+                {"map_id", m.key().toInt()}, {"x", cell / 100}, {"y", cell % 100}, {"count", c.value().toInt()}});
         }
     }
     return out;
@@ -530,8 +529,9 @@ DetailPage item(const QJsonObject &it) {
     QList<QPair<QString, QString>> rows;
     rows.append({tr("Item id"), QString::number(id)});
     if (has(it, "class_id"))
-        rows.append({tr("Type"), esc(game::itemTypeName(it.value("class_id").toInt(),
-                                                        has(it, "subclass_id") ? it.value("subclass_id").toInt() : -1))});
+        rows.append(
+            {tr("Type"), esc(game::itemTypeName(it.value("class_id").toInt(),
+                                                has(it, "subclass_id") ? it.value("subclass_id").toInt() : -1))});
     if (has(it, "stack_size") && it.value("stack_size").toInt() > 1)
         rows.append({tr("Stack size"), QString::number(it.value("stack_size").toInt())});
     const QJsonObject set = it.value("item_set").toObject();
@@ -764,8 +764,8 @@ DetailPage lootSource(const QString &type, const QJsonObject &s) {
             rows.append({tr("Experience"), xp});
         }
         if (has(s, "reward_money") && s.value("reward_money").toDouble() > 0)
-            rows.append({tr("Reward money"), style::moneyHtml(i64(s.value("reward_money"))) +
-                                                 " <span class='muted'>" + tr("(quest log)") + "</span>"});
+            rows.append({tr("Reward money"), style::moneyHtml(i64(s.value("reward_money"))) + " <span class='muted'>" +
+                                                 tr("(quest log)") + "</span>"});
         QStringList spells;
         for (const auto range = s.value("reward_spells").toArray(); const auto &v : range)
             spells << spellLink(i64(v));
@@ -786,9 +786,9 @@ DetailPage lootSource(const QString &type, const QJsonObject &s) {
     QString overview = facts(rows);
 
     // quest objectives: the log's lines with their counts, and which NPCs gave kill credit
-    QStringList objectiveTexts;
     QJsonObject texts;
     if (quest) {
+        QStringList objectiveTexts;
         texts = localized(s.value("texts").toObject()).toObject();
         for (const auto range = texts.value("ob").toArray(); const auto &v : range)
             objectiveTexts << v.toString();
@@ -858,10 +858,8 @@ DetailPage lootSource(const QString &type, const QJsonObject &s) {
         QString t;
         if (!texts.value("hd").toString().isEmpty())
             t += "<p class='muted'>" + esc(texts.value("hd").toString()) + "</p>";
-        const QList<QPair<QString, QString>> parts{{"d", tr("Description")},
-                                                   {"o", tr("Objectives")},
-                                                   {"p", tr("Progress")},
-                                                   {"c", tr("Completion")}};
+        const QList<QPair<QString, QString>> parts{
+            {"d", tr("Description")}, {"o", tr("Objectives")}, {"p", tr("Progress")}, {"c", tr("Completion")}};
         for (const auto &[k, title] : parts)
             if (!texts.value(k).toString().isEmpty())
                 t += section(title) + para(texts.value(k).toString());
@@ -941,7 +939,8 @@ DetailPage npc(const QJsonObject &n) {
         for (auto a = abilities.begin(); a != abilities.end(); ++a)
             list.append({a.key().toLongLong(), i64(a.value())});
         std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
-        overview += section(tr("Abilities"), static_cast<int>(list.size())) + tableHead({tr("Spell"), tr("Casts seen")});
+        overview +=
+            section(tr("Abilities"), static_cast<int>(list.size())) + tableHead({tr("Spell"), tr("Casts seen")});
         for (const auto &[spellId, casts] : list)
             overview += "<tr>" + td(spellLink(spellId)) + td(QLocale().toString(casts), true) + "</tr>";
         overview += "</table>";
@@ -950,8 +949,7 @@ DetailPage npc(const QJsonObject &n) {
     const QJsonArray kills = n.value("objective_kills").toArray();
     if (!kills.isEmpty())
         tabs.add("quests", tr("Quest objectives"),
-                 section(tr("Killing it advanced"), static_cast<int>(kills.size())) +
-                     objectiveKillsTable(kills, false),
+                 section(tr("Killing it advanced"), static_cast<int>(kills.size())) + objectiveKillsTable(kills, false),
                  static_cast<int>(kills.size()));
     tabs.add("locations", tr("Locations"), spawnsSection(n.value("spawns").toArray(), {}, p.images));
     tabs.add("languages", tr("Languages"), localizedNamesSection(n.value("localized_names").toArray()));

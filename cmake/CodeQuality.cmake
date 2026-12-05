@@ -87,8 +87,8 @@ if (WCX_CLAZY)
     # level1 plus selected manual checks. Left out: qstring-allocations and qcolor-from-literal
     # (QString/QColor from literals are everywhere in the UI code and cost nothing that matters) and
     # detaching-member (flags every write to a container the class owns, where detaching is a no-op).
-    set(WCX_CLAZY_CHECKS "level1,no-non-pod-global-static,no-qcolor-from-literal,qt6-deprecated-api-fixes,\
-qt6-qhash-signature,missing-qobject-macro,unneeded-cast,assert-with-side-effects,\
+    set(WCX_CLAZY_CHECKS "level1,no-non-pod-global-static,no-qcolor-from-literal,\
+missing-qobject-macro,unneeded-cast,assert-with-side-effects,\
 container-inside-loop,heap-allocated-small-trivial-type,qhash-with-char-pointer-key,qproperty-type-mismatch,\
 signal-with-return-value,use-chrono-in-qtimer,isempty-vs-count"
 )

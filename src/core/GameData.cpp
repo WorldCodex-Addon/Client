@@ -215,23 +215,76 @@ QString itemClassName(int classId) {
 QString itemSubclassName(int classId, int subclassId) {
     // Classic Era ids (ItemSubClass.dbc)
     static const QHash<int, QHash<int, QString>> names{
-        {0, {{0, "Consumable"}, {1, "Potion"}, {2, "Elixir"}, {3, "Flask"}, {4, "Scroll"}, {5, "Food & Drink"},
-             {6, "Item Enhancement"}, {7, "Bandage"}, {8, "Other"}}},
-        {1, {{0, "Bag"}, {1, "Soul Bag"}, {2, "Herb Bag"}, {3, "Enchanting Bag"}, {4, "Engineering Bag"},
-             {5, "Gem Bag"}, {6, "Mining Bag"}, {7, "Leatherworking Bag"}}},
-        {2, {{0, "Axe"}, {1, "Axe"}, {2, "Bow"}, {3, "Gun"}, {4, "Mace"}, {5, "Mace"}, {6, "Polearm"}, {7, "Sword"},
-             {8, "Sword"}, {10, "Staff"}, {11, "Exotic"}, {12, "Exotic"}, {13, "Fist Weapon"}, {14, "Miscellaneous"},
-             {15, "Dagger"}, {16, "Thrown"}, {17, "Spear"}, {18, "Crossbow"}, {19, "Wand"}, {20, "Fishing Pole"}}},
-        {4, {{0, "Miscellaneous"}, {1, "Cloth"}, {2, "Leather"}, {3, "Mail"}, {4, "Plate"}, {5, "Buckler"},
-             {6, "Shield"}, {7, "Libram"}, {8, "Idol"}, {9, "Totem"}, {10, "Sigil"}, {11, "Relic"}}},
+        {0,
+         {{0, "Consumable"},
+          {1, "Potion"},
+          {2, "Elixir"},
+          {3, "Flask"},
+          {4, "Scroll"},
+          {5, "Food & Drink"},
+          {6, "Item Enhancement"},
+          {7, "Bandage"},
+          {8, "Other"}}},
+        {1,
+         {{0, "Bag"},
+          {1, "Soul Bag"},
+          {2, "Herb Bag"},
+          {3, "Enchanting Bag"},
+          {4, "Engineering Bag"},
+          {5, "Gem Bag"},
+          {6, "Mining Bag"},
+          {7, "Leatherworking Bag"}}},
+        {2, {{0, "Axe"},          {1, "Axe"},
+             {2, "Bow"},          {3, "Gun"},
+             {4, "Mace"},         {5, "Mace"},
+             {6, "Polearm"},      {7, "Sword"},
+             {8, "Sword"},        {10, "Staff"},
+             {11, "Exotic"},      {12, "Exotic"},
+             {13, "Fist Weapon"}, {14, "Miscellaneous"},
+             {15, "Dagger"},      {16, "Thrown"},
+             {17, "Spear"},       {18, "Crossbow"},
+             {19, "Wand"},        {20, "Fishing Pole"}}},
+        {4,
+         {{0, "Miscellaneous"},
+          {1, "Cloth"},
+          {2, "Leather"},
+          {3, "Mail"},
+          {4, "Plate"},
+          {5, "Buckler"},
+          {6, "Shield"},
+          {7, "Libram"},
+          {8, "Idol"},
+          {9, "Totem"},
+          {10, "Sigil"},
+          {11, "Relic"}}},
         {5, {{0, "Reagent"}}},
         {6, {{2, "Arrow"}, {3, "Bullet"}}},
-        {7, {{0, "Trade Goods"}, {1, "Parts"}, {2, "Explosives"}, {3, "Devices"}, {4, "Jewelcrafting"}, {5, "Cloth"},
-             {6, "Leather"}, {7, "Metal & Stone"}, {8, "Meat"}, {9, "Herb"}, {10, "Elemental"}, {11, "Other"},
-             {12, "Enchanting"}}},
-        {9, {{0, "Book"}, {1, "Leatherworking"}, {2, "Tailoring"}, {3, "Engineering"}, {4, "Blacksmithing"},
-             {5, "Cooking"}, {6, "Alchemy"}, {7, "First Aid"}, {8, "Enchanting"}, {9, "Fishing"},
-             {10, "Jewelcrafting"}}},
+        {7,
+         {{0, "Trade Goods"},
+          {1, "Parts"},
+          {2, "Explosives"},
+          {3, "Devices"},
+          {4, "Jewelcrafting"},
+          {5, "Cloth"},
+          {6, "Leather"},
+          {7, "Metal & Stone"},
+          {8, "Meat"},
+          {9, "Herb"},
+          {10, "Elemental"},
+          {11, "Other"},
+          {12, "Enchanting"}}},
+        {9,
+         {{0, "Book"},
+          {1, "Leatherworking"},
+          {2, "Tailoring"},
+          {3, "Engineering"},
+          {4, "Blacksmithing"},
+          {5, "Cooking"},
+          {6, "Alchemy"},
+          {7, "First Aid"},
+          {8, "Enchanting"},
+          {9, "Fishing"},
+          {10, "Jewelcrafting"}}},
         {11, {{2, "Quiver"}, {3, "Ammo Pouch"}}},
         {12, {{0, "Quest"}}},
         {13, {{0, "Key"}, {1, "Lockpick"}}},
@@ -241,7 +294,7 @@ QString itemSubclassName(int classId, int subclassId) {
 }
 
 QString itemTypeName(int classId, int subclassId) {
-    const QString c = itemClassName(classId);
+    QString c = itemClassName(classId);
     const QString s = subclassId >= 0 ? itemSubclassName(classId, subclassId) : QString();
     if (s.isEmpty() || s == c)
         return c;
@@ -436,10 +489,9 @@ QString factionName(int factionId) {
 
 QList<Option> creatureTypes() {
     static const QList<Option> types{
-        {"1", "Beast"},     {"2", "Dragonkin"},     {"3", "Demon"},     {"4", "Elemental"},
-        {"5", "Giant"},     {"6", "Undead"},        {"7", "Humanoid"},  {"8", "Critter"},
-        {"9", "Mechanical"}, {"10", "Not specified"}, {"11", "Totem"},   {"12", "Non-combat Pet"},
-        {"13", "Gas Cloud"},
+        {"1", "Beast"},  {"2", "Dragonkin"},       {"3", "Demon"},      {"4", "Elemental"},  {"5", "Giant"},
+        {"6", "Undead"}, {"7", "Humanoid"},        {"8", "Critter"},    {"9", "Mechanical"}, {"10", "Not specified"},
+        {"11", "Totem"}, {"12", "Non-combat Pet"}, {"13", "Gas Cloud"},
     };
     return types;
 }
@@ -453,14 +505,12 @@ QString creatureTypeName(int typeId) {
 
 QString creatureFamilyName(int familyId) {
     static const QHash<int, QString> names{
-        {1, "Wolf"},          {2, "Cat"},          {3, "Spider"},        {4, "Bear"},
-        {5, "Boar"},          {6, "Crocolisk"},    {7, "Carrion Bird"},  {8, "Crab"},
-        {9, "Gorilla"},       {11, "Raptor"},      {12, "Tallstrider"},  {15, "Felhunter"},
-        {16, "Voidwalker"},   {17, "Succubus"},    {19, "Doomguard"},    {20, "Scorpid"},
-        {21, "Turtle"},       {23, "Imp"},         {24, "Bat"},          {25, "Hyena"},
-        {26, "Owl"},          {27, "Wind Serpent"}, {29, "Felguard"},    {30, "Dragonhawk"},
-        {31, "Ravager"},      {32, "Warp Stalker"}, {33, "Sporebat"},    {34, "Nether Ray"},
-        {35, "Serpent"},
+        {1, "Wolf"},          {2, "Cat"},           {3, "Spider"},      {4, "Bear"},        {5, "Boar"},
+        {6, "Crocolisk"},     {7, "Carrion Bird"},  {8, "Crab"},        {9, "Gorilla"},     {11, "Raptor"},
+        {12, "Tallstrider"},  {15, "Felhunter"},    {16, "Voidwalker"}, {17, "Succubus"},   {19, "Doomguard"},
+        {20, "Scorpid"},      {21, "Turtle"},       {23, "Imp"},        {24, "Bat"},        {25, "Hyena"},
+        {26, "Owl"},          {27, "Wind Serpent"}, {29, "Felguard"},   {30, "Dragonhawk"}, {31, "Ravager"},
+        {32, "Warp Stalker"}, {33, "Sporebat"},     {34, "Nether Ray"}, {35, "Serpent"},
     };
     return names.value(familyId, QStringLiteral("Family %1").arg(familyId));
 }
