@@ -1,4 +1,4 @@
-# Every push and pull request: build and test on Windows, macOS and Linux.
+# Every push and pull request: lint first, then build and test on Windows, macOS and Linux.
 # Tagged releases are built by release.yml.
 name: build
 
@@ -14,8 +14,48 @@ env:
   QT_VERSION: '6.8.3'
 
 jobs:
+  # Formatting and static analysis (see cmake/CodeQuality.cmake). Runs in Fedora so CI uses the
+  # same clang-format/clang-tidy/clazy/cppcheck versions as local development: clang-format
+  # output differs between LLVM versions. Bump the image together with your own toolchain.
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Packages
+        run: |
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build gcc-c++ \
+            clang-tools-extra cppcheck clazy \
+            qt6-qtbase-devel qt6-qtsvg-devel qtkeychain-qt6-devel zlib-ng-compat-devel libsecret-devel
+
+      - uses: actions/checkout@v7
+
+      # Strict: any finding fails the job. Fix it, or silence that one line with a reason:
+      # // NOLINT(check-name), // clazy:exclude=check-name, // cppcheck-suppress checkName
+      - name: Configure
+        id: configure
+        run: cmake --preset debug -DWCX_LINT_STRICT=ON
+
+      - name: clang-format
+        run: cmake --build --preset format-check
+
+      # run every tool even when an earlier one failed, so all findings show up at once
+      - name: clang-tidy
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset tidy
+
+      - name: clazy
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset clazy
+
+      - name: cppcheck
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset cppcheck
+
+  # Only once lint passes: no point spending three OS runners on code that will be rejected anyway.
   build:
     name: ${{ matrix.name }}
+    needs: lint
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +69,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: lukka/get-cmake@latest
 
@@ -57,41 +97,3 @@ jobs:
         run: ctest --test-dir build --output-on-failure
         env:
           QT_QPA_PLATFORM: offscreen
-
-  # Formatting and static analysis (see cmake/CodeQuality.cmake). Runs in Fedora so CI uses the
-  # same clang-format/clang-tidy/clazy/cppcheck versions as local development: clang-format
-  # output differs between LLVM versions. Bump the image together with your own toolchain.
-  lint:
-    name: Lint
-    runs-on: ubuntu-24.04
-    container: fedora:45
-    steps:
-      - name: Packages
-        run: |
-          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build gcc-c++ \
-            clang-tools-extra cppcheck clazy \
-            qt6-qtbase-devel qt6-qtsvg-devel qtkeychain-qt6-devel zlib-ng-compat-devel libsecret-devel
-
-      - uses: actions/checkout@v4
-
-      # Strict: any finding fails the job. Fix it, or silence that one line with a reason:
-      # // NOLINT(check-name), // clazy:exclude=check-name, // cppcheck-suppress checkName
-      - name: Configure
-        id: configure
-        run: cmake --preset debug -DWCX_LINT_STRICT=ON
-
-      - name: clang-format
-        run: cmake --build --preset format-check
-
-      # run every tool even when an earlier one failed, so all findings show up at once
-      - name: clang-tidy
-        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: cmake --build --preset tidy
-
-      - name: clazy
-        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: cmake --build --preset clazy
-
-      - name: cppcheck
-        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-        run: cmake --build --preset cppcheck
