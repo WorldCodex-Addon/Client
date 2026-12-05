@@ -29,7 +29,7 @@ jobs:
           - name: Windows
             os: windows-2022
           - name: macOS
-            os: macos-14
+            os: macos-15
           - name: Linux
             os: ubuntu-22.04 # oldest supported glibc, so the AppImage runs on most distributions
     runs-on: ${{ matrix.os }}
