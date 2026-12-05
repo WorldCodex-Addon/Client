@@ -1,0 +1,169 @@
+# Pushing a version tag builds, tests and publishes portable apps for Windows, macOS and Linux:
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#
+#   WorldCodex-v1.2.0-Windows-x64.zip       unzip, run WorldCodex.exe (settings stay in the folder)
+#   WorldCodex-v1.2.0-macOS.dmg             universal (Apple silicon + Intel), drag the app anywhere
+#   WorldCodex-v1.2.0-Linux-x86_64.AppImage chmod +x, run
+#
+# Tags with a suffix (v1.2.0-beta.1) become pre-releases.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: '6.8.3'
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: true # a release needs all three
+      matrix:
+        include:
+          - name: Windows
+            os: windows-2022
+          - name: macOS
+            os: macos-14
+          - name: Linux
+            os: ubuntu-22.04 # oldest supported glibc, so the AppImage runs on most distributions
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        id: version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          number="$(echo "${tag#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,2}' || true)"
+          if [ -z "$number" ]; then
+            echo "::error::Tag '$tag' does not start with a version number such as v1.2.3"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - uses: lukka/get-cmake@latest # CMake and Ninja
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libsecret-1-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libfuse2 file
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      - name: Configure
+        shell: bash
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            extra+=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DWCX_RELEASE_VERSION=${{ steps.version.outputs.number }} \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/dist" "${extra[@]}"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      # ---------------------------------------------------------------- Windows: portable zip
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --install build   # runs windeployqt and adds the MSVC runtime
+          $name = "WorldCodex-${{ steps.version.outputs.tag }}-Windows-x64"
+          # the marker keeps settings and the catalog in a "data" folder next to the exe
+          New-Item -ItemType File -Path dist/portable | Out-Null
+          Rename-Item dist $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          New-Item -ItemType Directory packages | Out-Null
+          Move-Item "$name.zip" packages/
+
+      # ---------------------------------------------------------------- macOS: app in a dmg
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake --install build   # runs macdeployqt
+          # macdeployqt changes the binaries: sign again (ad hoc), or Apple silicon refuses to start them
+          codesign --force --deep --sign - dist/WorldCodex.app
+          mkdir -p dmg packages
+          cp -R dist/WorldCodex.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname WorldCodex -srcfolder dmg -ov -format UDZO \
+            "packages/WorldCodex-${{ steps.version.outputs.tag }}-macOS.dmg"
+
+      # ---------------------------------------------------------------- Linux: AppImage
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1 # the tools are AppImages themselves
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build --prefix /usr
+          # SQL drivers whose client libraries are not installed: only SQLite is used
+          find "$QT_ROOT_DIR/plugins/sqldrivers" -name 'libqsql*.so' ! -name 'libqsqlite.so' -delete
+          base=https://github.com/linuxdeploy
+          curl -sSfLo linuxdeploy "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -sSfLo linuxdeploy-plugin-qt "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+          export QMAKE="$QT_ROOT_DIR/bin/qmake"
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib:${LD_LIBRARY_PATH:-}"
+          export LINUXDEPLOY_OUTPUT_VERSION="${{ steps.version.outputs.tag }}"
+          ./linuxdeploy --appdir AppDir --plugin qt --output appimage
+          mkdir -p packages
+          mv WorldCodex*.AppImage "packages/WorldCodex-${{ steps.version.outputs.tag }}-Linux-x86_64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WorldCodex-${{ matrix.name }}
+          path: packages/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: packages/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          body: |
+            Portable builds, nothing to install:
+
+            - **Windows:** unzip `WorldCodex-${{ github.ref_name }}-Windows-x64.zip` anywhere and start `WorldCodex.exe`. Settings and the catalog are stored in the `data` folder next to it.
+            - **macOS:** open the `.dmg` and drag *WorldCodex* to Applications (or anywhere). The app is not notarized: on first start, right-click → *Open*.
+            - **Linux:** `chmod +x WorldCodex-*.AppImage` and run it.
+
+            The builds are not code-signed, so Windows SmartScreen may ask once (*More info → Run anyway*).

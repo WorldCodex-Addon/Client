@@ -1,0 +1,64 @@
+# Static analysis. Run with `cmake --build --preset tidy`, or build the `lint` preset to check
+# every file as it compiles. Silence a single line with // NOLINT(check-name) and a reason.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  cert-err33-c,
+  -bugprone-throwing-static-initialization,
+  clang-analyzer-*,
+  -clang-analyzer-cplusplus.NewDeleteLeaks,
+  concurrency-*,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-missing-std-forward,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  google-explicit-constructor,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-explicit-constructor,
+  -misc-non-private-member-variables-in-classes,
+  -misc-no-recursion,
+  -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-avoid-c-arrays,
+  -modernize-use-nodiscard,
+  -modernize-use-designated-initializers,
+  -modernize-use-ranges,
+  -modernize-use-std-print,
+  performance-*,
+  -performance-enum-size,
+  readability-*,
+  -readability-identifier-length,
+  -readability-trailing-comma,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements,
+  -readability-implicit-bool-conversion,
+  -readability-uppercase-literal-suffix,
+  -readability-convert-member-functions-to-static,
+  -readability-redundant-access-specifiers,
+  -readability-avoid-unconditional-preprocessor-if,
+  -readability-math-missing-parentheses,
+  -readability-use-concise-preprocessor-directives,
+
+# Only our own headers (not Qt, not fetched dependencies, not moc output).
+HeaderFilterRegex: '.*/(src|tests)/.*\.h$'
+FormatStyle: file
+
+CheckOptions:
+  # Qt parent/child ownership: `new QWidget(this)` is fine.
+  cppcoreguidelines-owning-memory.LegacyResourceProducers: ''
+  # Qt containers (QList, QString, QHash) are implicitly shared: cheap to copy by value.
+  performance-unnecessary-value-param.AllowedTypes: 'QList;QString;QStringList;QByteArray;QVariant;QHash;QMap;QJsonObject;QJsonArray;QJsonValue;QColor;QUrl;QUrlQuery;QDateTime;QPixmap;QImage;QIcon;QFont'
+  performance-unnecessary-copy-initialization.AllowedTypes: 'QList;QString;QStringList;QByteArray;QVariant;QHash;QMap;QJsonObject;QJsonArray;QJsonValue'
+  performance-for-range-copy.AllowedTypes: 'QString;QJsonValue;QVariant'
+  readability-function-size.LineThreshold: 200
+  readability-function-size.StatementThreshold: 400
+  misc-const-correctness.AnalyzeValues: false
+  modernize-use-std-numbers.DiffThreshold: 0.0001

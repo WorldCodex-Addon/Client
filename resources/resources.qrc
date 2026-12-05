@@ -1,0 +1,25 @@
+<RCC><qresource prefix="/">
+  <file>icons/application-exit.svg</file>
+  <file>icons/book.svg</file>
+  <file>icons/check.svg</file>
+  <file>icons/chevron-down.svg</file>
+  <file>icons/edit-find.svg</file>
+  <file>icons/folder.svg</file>
+  <file>icons/go-next.svg</file>
+  <file>icons/go-previous.svg</file>
+  <file>icons/go-up.svg</file>
+  <file>icons/list-add.svg</file>
+  <file>icons/list-remove.svg</file>
+  <file>icons/logo.svg</file>
+  <file>icons/preferences-system.svg</file>
+  <file>icons/system-search.svg</file>
+  <file>icons/text-x-generic.svg</file>
+  <file>icons/view-refresh.svg</file>
+  <file>icons/worldcodex.svg</file>
+  <file>fonts/AlegreyaSans-Bold.ttf</file>
+  <file>fonts/AlegreyaSans-Italic.ttf</file>
+  <file>fonts/AlegreyaSans-Medium.ttf</file>
+  <file>fonts/AlegreyaSans-Regular.ttf</file>
+  <file>fonts/Marcellus-Regular.ttf</file>
+  <file>fonts/Metamorphous-Regular.ttf</file>
+</qresource></RCC>

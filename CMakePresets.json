@@ -1,0 +1,55 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "debug",
+      "displayName": "Debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "release",
+      "displayName": "Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "WCX_BUILD_TESTS": "OFF" }
+    },
+    {
+      "name": "lint",
+      "displayName": "Debug + clang-tidy on every compile",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build/lint",
+      "cacheVariables": { "WCX_CLANG_TIDY": "ON" }
+    },
+    {
+      "name": "asan",
+      "displayName": "Debug + address/undefined sanitizers",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build/asan",
+      "cacheVariables": { "WCX_SANITIZE": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "debug", "configurePreset": "debug" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "lint", "configurePreset": "lint" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "format", "configurePreset": "debug", "targets": ["format"] },
+    { "name": "format-check", "configurePreset": "debug", "targets": ["format-check"] },
+    { "name": "tidy", "configurePreset": "debug", "targets": ["tidy"] },
+    { "name": "tidy-fix", "configurePreset": "debug", "targets": ["tidy-fix"] },
+    { "name": "clazy", "configurePreset": "debug", "targets": ["clazy"] },
+    { "name": "cppcheck", "configurePreset": "debug", "targets": ["cppcheck"] },
+    { "name": "check", "configurePreset": "debug", "targets": ["lint"] }
+  ],
+  "testPresets": [
+    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": { "outputOnFailure": true },
+      "environment": { "QT_QPA_PLATFORM": "offscreen" }
+    }
+  ]
+}

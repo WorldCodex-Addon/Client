@@ -1,0 +1,97 @@
+# Every push and pull request: build and test on Windows, macOS and Linux.
+# Tagged releases are built by release.yml.
+name: build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: '6.8.3'
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-2022
+          - name: macOS
+            os: macos-14
+          - name: Linux
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: lukka/get-cmake@latest
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libsecret-1-dev libgl1-mesa-dev libxkbcommon-dev
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  # Formatting and static analysis (see cmake/CodeQuality.cmake). Runs in Fedora so CI uses the
+  # same clang-format/clang-tidy/clazy/cppcheck versions as local development: clang-format
+  # output differs between LLVM versions. Bump the image together with your own toolchain.
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Packages
+        run: |
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build gcc-c++ \
+            clang-tools-extra cppcheck clazy \
+            qt6-qtbase-devel qt6-qtsvg-devel qtkeychain-qt6-devel zlib-ng-compat-devel libsecret-devel
+
+      - uses: actions/checkout@v4
+
+      # Strict: any finding fails the job. Fix it, or silence that one line with a reason:
+      # // NOLINT(check-name), // clazy:exclude=check-name, // cppcheck-suppress checkName
+      - name: Configure
+        id: configure
+        run: cmake --preset debug -DWCX_LINT_STRICT=ON
+
+      - name: clang-format
+        run: cmake --build --preset format-check
+
+      # run every tool even when an earlier one failed, so all findings show up at once
+      - name: clang-tidy
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset tidy
+
+      - name: clazy
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset clazy
+
+      - name: cppcheck
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset cppcheck

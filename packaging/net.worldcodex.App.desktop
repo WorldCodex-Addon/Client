@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WorldCodex
+GenericName=WoW addon companion
+Comment=Upload WorldCodex addon data and search the community database
+Exec=worldcodex-app
+Icon=net.worldcodex.App
+Terminal=false
+Categories=Game;Utility;
+Keywords=WoW;Warcraft;addon;database;
+StartupWMClass=worldcodex-app
