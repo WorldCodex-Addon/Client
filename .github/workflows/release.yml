@@ -133,7 +133,14 @@ jobs:
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib:${LD_LIBRARY_PATH:-}"
           export LINUXDEPLOY_OUTPUT_VERSION="${{ steps.version.outputs.tag }}"
-          ./linuxdeploy --appdir AppDir --plugin qt --output appimage
+          # QtKeychain dlopen()s libsecret at runtime, so linuxdeploy does not see it. The host's libsecret
+          # needs a newer GLib than the one bundled here (e.g. g_task_set_static_name on Fedora) and fails to
+          # load, which makes every keychain call fail with "Unknown error". Ship the matching one instead:
+          # it only talks D-Bus to the desktop's Secret Service, whose protocol is stable.
+          libsecret=/usr/lib/x86_64-linux-gnu/libsecret-1.so.0
+          test -e "$libsecret" || { echo "::error::$libsecret not found"; exit 1; }
+          ./linuxdeploy --appdir AppDir --plugin qt --library "$libsecret" --output appimage
+          test -e AppDir/usr/lib/libsecret-1.so.0 || { echo "::error::libsecret was not bundled"; exit 1; }
           mkdir -p packages
           mv WorldCodex*.AppImage "packages/WorldCodex-${{ steps.version.outputs.tag }}-Linux-x86_64.AppImage"
 
