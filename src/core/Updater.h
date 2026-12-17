@@ -5,11 +5,10 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
-
-class QNetworkReply;
 
 namespace wcx {
 
