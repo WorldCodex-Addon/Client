@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 # Release builds pass the tag's version (v1.2.3 -> 1.2.3); see .github/workflows/release.yml.
-set(WCX_RELEASE_VERSION "0.1.0" CACHE STRING "Version of the app (major.minor.patch)")
+set(WCX_RELEASE_VERSION "1.0.0" CACHE STRING "Version of the app (major.minor.patch)")
 # The full tag (v1.2.0-beta.1), so the updater knows a pre-release from the release itself. Empty: WCX_RELEASE_VERSION.
 set(WCX_RELEASE_TAG "" CACHE STRING "Release tag this build is made from")
 project(WorldCodexApp VERSION ${WCX_RELEASE_VERSION} LANGUAGES C CXX)
@@ -67,7 +67,10 @@ if (Qt6Keychain_FOUND)
     set(WCX_KEYCHAIN_TARGET Qt6Keychain::Qt6Keychain)
 else ()
     message(STATUS "Qt6Keychain not found, building QtKeychain from source")
-    set(BUILD_WITH_QT6 ON CACHE BOOL "" FORCE)
+    set(BUILD_WITH_QT5 OFF CACHE BOOL "" FORCE) # Qt 6 is the default since QtKeychain 0.17
+    # Since 0.17, Windows entries carry the service name; this keeps reading the tokens that
+    # earlier builds (QtKeychain 0.15) stored, so users need not sign in again.
+    set(USE_COMPAT_NAMING_SCHEME ON CACHE BOOL "" FORCE)
     set(BUILD_TRANSLATIONS OFF CACHE BOOL "" FORCE)
     set(BUILD_TEST_APPLICATION OFF CACHE BOOL "" FORCE)
     set(BUILD_TESTING_SAVED ${BUILD_TESTING})
@@ -88,7 +91,7 @@ else ()
     set(BUILD_SHARED_LIBS OFF) # linked into the app: nothing extra to ship
     FetchContent_Declare(qtkeychain
             GIT_REPOSITORY https://github.com/frankosterfeld/qtkeychain.git
-            GIT_TAG 0.15.0
+            GIT_TAG 0.18.0
             ${WCX_FETCH_EXCLUDE})
     FetchContent_MakeAvailable(qtkeychain)
     set(BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS_SAVED})
@@ -100,8 +103,8 @@ endif ()
 
 # Monocypher: Ed25519 signature check of updates (BSD-2-Clause or CC0)
 FetchContent_Declare(monocypher
-        URL https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.2.tar.gz
-        URL_HASH SHA256=bc1ca30b1b2654e4e7daf2492c0d204200e55137f23fda6b7142fd7d523bd6b4
+        URL https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.3.tar.gz
+        URL_HASH SHA256=a7cbae546fbdc489bca632c3747e1ceb8ca3d4bd39e2706a0916f28ccd280e50
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         ${WCX_FETCH_EXCLUDE})
 FetchContent_MakeAvailable(monocypher)

@@ -15,6 +15,10 @@ struct UploadRecord {
     QString message;
     QDateTime at;
     QByteArray fileHash; // hash of the file content that was uploaded
+    // The revision of installation baseUid the server is known to hold, sealed: the base of the next delta
+    // upload (-1: none, the next upload is a full one). Kept across failed uploads.
+    QString baseUid;
+    qint64 base = -1;
 };
 
 // Typed access to the persistent settings (QSettings: registry, plist or ini depending on the OS).

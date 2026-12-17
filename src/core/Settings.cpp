@@ -92,6 +92,15 @@ UploadRecord Settings::uploadRecord(const QString &file) const {
     r.message = m_s.value(k + "/message").toString();
     r.at = m_s.value(k + "/at").toDateTime();
     r.fileHash = m_s.value(k + "/hash").toByteArray();
+    r.baseUid = m_s.value(k + "/baseUid").toString();
+    r.base = m_s.value(k + "/base", -1).toLongLong();
+    // Records of app versions before delta uploads have no base. Their successful upload was a full one of
+    // a SavedVariables file, sealed at logout: a valid base for the next delta.
+    static const QStringList stored{"created", "replaced", "unchanged", "outdated"};
+    if (!m_s.contains(k + "/base") && stored.contains(r.outcome) && r.rev > 0 && !r.uid.isEmpty()) {
+        r.baseUid = r.uid;
+        r.base = r.rev;
+    }
     return r;
 }
 
@@ -103,6 +112,8 @@ void Settings::setUploadRecord(const QString &file, const UploadRecord &r) {
     m_s.setValue(k + "/message", r.message);
     m_s.setValue(k + "/at", r.at);
     m_s.setValue(k + "/hash", r.fileHash);
+    m_s.setValue(k + "/baseUid", r.baseUid);
+    m_s.setValue(k + "/base", r.base);
 }
 
 QByteArray Settings::windowGeometry() const { return m_s.value("ui/geometry").toByteArray(); }

@@ -44,7 +44,9 @@ public:
     QList<FileState> files() const;
     std::optional<FileState> file(const QString &path) const;
 
-    void uploadNow(const QString &path); // force: even when this revision was uploaded before
+    // force: even when this revision was uploaded before. Uploads send only what changed since the last
+    // upload (a delta) when they can; `full` sends everything, the fallback when the website lost data.
+    void uploadNow(const QString &path, bool full = false);
     void uploadAll(bool force);
     void uploadShareString(const QString &text, const std::function<void(bool ok, QString message)> &done);
     // Builds the share string of a file in the background.
@@ -61,18 +63,23 @@ private:
     explicit SyncManager(QObject *parent = nullptr);
     void watch(const QString &path);
     void onFileChanged(const QString &path);
-    void schedule(const QString &path, int delayMs, bool force);
+    void schedule(const QString &path, int delayMs, bool force, bool full = false);
     void inspect(const QString &path); // reads revision and contents without uploading
     void processNext();
-    void prepared(const QString &path, bool force, const PreparedUpload &up, const QByteArray &hash);
-    void handleUploadResult(const QString &path, const SnapshotInfo &info, const QByteArray &hash,
-                            const ApiResponse &r);
+    void prepared(const QString &path, bool force, bool full, const PreparedUpload &up, const QByteArray &hash);
+    void handleUploadResult(const QString &path, const SnapshotInfo &info, const std::optional<qint64> &nextBase,
+                            const QByteArray &hash, const ApiResponse &r);
     void setStatus(const QString &path, Status s, const QString &text);
 
     QHash<QString, FileState> m_files;
     QFileSystemWatcher m_watcher;
     QHash<QString, QTimer *> m_timers;
-    std::deque<std::pair<QString, bool>> m_queue; // path, force
+    struct Job {
+        QString path;
+        bool force = false;
+        bool full = false; // no delta
+    };
+    std::deque<Job> m_queue;
     bool m_busy = false;
 };
 

@@ -26,7 +26,7 @@ struct PrepareResult {
     QByteArray hash;
 };
 
-PrepareResult prepareFile(const QString &path) {
+PrepareResult prepareFile(const QString &path, const std::optional<DeltaBase> &base = std::nullopt) {
     PrepareResult r;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
@@ -36,7 +36,7 @@ PrepareResult prepareFile(const QString &path) {
     const QByteArray data = f.readAll();
     r.hash = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
     try {
-        r.upload = prepareUploadFromText(std::string_view(data.constData(), static_cast<size_t>(data.size())));
+        r.upload = prepareUploadFromText(std::string_view(data.constData(), static_cast<size_t>(data.size())), base);
         r.ok = true;
     } catch (const std::exception &e) {
         r.error = QString::fromUtf8(e.what());
@@ -46,6 +46,13 @@ PrepareResult prepareFile(const QString &path) {
 
 bool isSuccessOutcome(const QString &o) {
     return o == "created" || o == "replaced" || o == "delta_stored" || o == "unchanged" || o == "outdated";
+}
+
+// The upload the server holds that a delta of this file can build on.
+std::optional<DeltaBase> deltaBaseFor(const UploadRecord &last) {
+    if (last.base <= 0 || last.baseUid.isEmpty())
+        return std::nullopt;
+    return DeltaBase{last.baseUid, last.base};
 }
 
 // `levels` folders above `path`, from the path alone (no file system access)
@@ -229,40 +236,40 @@ void SyncManager::inspect(const QString &path) {
         else
             setStatus(path, Status::Idle, tr("Revision %1 is not uploaded yet").arg(r.upload.info.rev));
     });
-    watcher->setFuture(QtConcurrent::run(prepareFile, path));
+    watcher->setFuture(QtConcurrent::run([path] { return prepareFile(path); }));
 }
 
-void SyncManager::schedule(const QString &path, int delayMs, bool force) {
+void SyncManager::schedule(const QString &path, int delayMs, bool force, bool full) {
     QTimer *&t = m_timers[path];
     if (!t) {
         t = new QTimer(this);
         t->setSingleShot(true);
     }
     t->disconnect();
-    connect(t, &QTimer::timeout, this, [this, path, force] {
-        m_queue.emplace_back(path, force);
+    connect(t, &QTimer::timeout, this, [this, path, force, full] {
+        m_queue.push_back({path, force, full});
         processNext();
     });
     t->start(delayMs);
 }
 
-void SyncManager::uploadNow(const QString &path) {
+void SyncManager::uploadNow(const QString &path, bool full) {
     if (!m_files.contains(path))
         return;
-    m_queue.emplace_back(path, true);
+    m_queue.push_back({path, true, full});
     processNext();
 }
 
 void SyncManager::uploadAll(bool force) {
     for (auto it = m_files.cbegin(); it != m_files.cend(); ++it)
-        m_queue.emplace_back(it.key(), force);
+        m_queue.push_back({it.key(), force, false});
     processNext();
 }
 
 void SyncManager::processNext() {
     if (m_busy || m_queue.empty())
         return;
-    auto [path, force] = m_queue.front();
+    auto [path, force, full] = m_queue.front();
     m_queue.pop_front();
     if (!m_files.contains(path)) {
         processNext();
@@ -270,8 +277,9 @@ void SyncManager::processNext() {
     }
     // the same file queued twice: once is enough
     for (auto it = m_queue.begin(); it != m_queue.end();) {
-        if (it->first == path) {
-            force = force || it->second;
+        if (it->path == path) {
+            force = force || it->force;
+            full = full || it->full;
             it = m_queue.erase(it);
         } else {
             ++it;
@@ -279,8 +287,9 @@ void SyncManager::processNext() {
     }
     m_busy = true;
     setStatus(path, Status::Preparing, tr("Reading SavedVariables…"));
+    const std::optional<DeltaBase> base = full ? std::nullopt : deltaBaseFor(m_files.value(path).last);
     auto *watcher = new QFutureWatcher<PrepareResult>(this);
-    connect(watcher, &QFutureWatcher<PrepareResult>::finished, this, [this, watcher, path, force] {
+    connect(watcher, &QFutureWatcher<PrepareResult>::finished, this, [this, watcher, path, force, full] {
         const PrepareResult r = watcher->result();
         watcher->deleteLater();
         if (!r.ok) {
@@ -289,23 +298,31 @@ void SyncManager::processNext() {
             emit log(LogLevel::Error, tr("%1: %2").arg(m_files.value(path).account, r.error));
             // the file may have been read while WoW was writing it: try once more
             if (Settings::instance().autoUpload())
-                schedule(path, 30000, force);
+                schedule(path, 30000, force, full);
             processNext();
             return;
         }
-        prepared(path, force, r.upload, r.hash);
+        prepared(path, force, full, r.upload, r.hash);
     });
-    watcher->setFuture(QtConcurrent::run(prepareFile, path));
+    watcher->setFuture(QtConcurrent::run([path, base] { return prepareFile(path, base); }));
 }
 
-void SyncManager::prepared(const QString &path, bool force, const PreparedUpload &up, const QByteArray &hash) {
+void SyncManager::prepared(const QString &path, bool force, bool full, const PreparedUpload &up,
+                           const QByteArray &hash) {
     game::addMapNames(up.mapNames);
     auto &s = m_files[path];
     s.info = up.info;
     const UploadRecord &last = s.last;
-    if (!force && isSuccessOutcome(last.outcome) && last.uid == up.info.uid && last.rev >= up.info.rev) {
+    // The server holds this revision already: a delta would be empty, so even a forced upload sends
+    // nothing. Only an explicit full upload sends everything again.
+    const std::optional<DeltaBase> base = deltaBaseFor(last);
+    const bool baseCovers = !full && base && base->uid == up.info.uid && base->rev >= up.info.rev;
+    if (baseCovers ||
+        (!force && isSuccessOutcome(last.outcome) && last.uid == up.info.uid && last.rev >= up.info.rev)) {
         m_busy = false;
-        setStatus(path, Status::UpToDate, tr("Revision %1 is already uploaded").arg(up.info.rev));
+        setStatus(path, Status::UpToDate,
+                  baseCovers ? tr("Revision %1 is already uploaded, nothing new to send").arg(up.info.rev)
+                             : tr("Revision %1 is already uploaded").arg(up.info.rev));
         processNext();
         return;
     }
@@ -315,18 +332,24 @@ void SyncManager::prepared(const QString &path, bool force, const PreparedUpload
                      .arg(s.account)
                      .arg(up.shareString.size()));
     }
-    setStatus(path, Status::Uploading,
-              tr("Uploading revision %1 (%2 KB)…").arg(up.info.rev).arg(up.shareString.size() / 1024));
+    const qint64 kb = up.shareString.size() / 1024;
+    setStatus(
+        path, Status::Uploading,
+        up.info.base
+            ? tr("Uploading the changes of revisions %1–%2 (%3 KB)…").arg(*up.info.base + 1).arg(up.info.rev).arg(kb)
+            : tr("Uploading revision %1 (%2 KB)…").arg(up.info.rev).arg(kb));
     const SnapshotInfo info = up.info;
+    const std::optional<qint64> nextBase = up.nextBase;
     ApiClient::instance().upload(up.shareString, TokenStore::instance().token(), this,
-                                 [this, path, info, hash](const ApiResponse &r) {
+                                 [this, path, info, nextBase, hash](const ApiResponse &r) {
                                      m_busy = false;
-                                     handleUploadResult(path, info, hash, r);
+                                     handleUploadResult(path, info, nextBase, hash, r);
                                      processNext();
                                  });
 }
 
-void SyncManager::handleUploadResult(const QString &path, const SnapshotInfo &info, const QByteArray &hash,
+void SyncManager::handleUploadResult(const QString &path, const SnapshotInfo &info,
+                                     const std::optional<qint64> &nextBase, const QByteArray &hash,
                                      const ApiResponse &r) {
     auto &s = m_files[path];
     const QJsonObject data = r.data().toObject();
@@ -338,8 +361,14 @@ void SyncManager::handleUploadResult(const QString &path, const SnapshotInfo &in
     rec.rev = info.rev;
     rec.at = QDateTime::currentDateTime();
     rec.fileHash = hash;
+    // a failed upload changes nothing on the server: the next delta still builds on the same base
+    rec.baseUid = s.last.baseUid;
+    rec.base = s.last.base;
 
     if (r.ok() && isSuccessOutcome(outcome)) {
+        // the server now holds this revision (or a newer one): later deltas can build on it
+        rec.baseUid = nextBase ? info.uid : QString();
+        rec.base = nextBase.value_or(-1);
         rec.outcome = outcome;
         rec.message = data.value("message").toString();
         if (rec.message.isEmpty())
@@ -364,7 +393,11 @@ void SyncManager::handleUploadResult(const QString &path, const SnapshotInfo &in
         message = tr("The API token was rejected (invalid or revoked). Update or remove it in Settings.");
         emit tokenNeeded(message);
     } else if (r.status == 422 && outcome == "missing_base") {
-        message = tr("The server is missing the upload this one builds on. A full upload will be sent next time.");
+        message = tr("The server is missing the upload this one builds on. Sending a full upload instead.");
+        rec.baseUid.clear();
+        rec.base = -1;
+        if (info.base) // a full upload cannot miss its base: no loop
+            schedule(path, 1000, true, true);
     } else if (r.status == 429) {
         const int wait = r.retryAfter > 0 ? r.retryAfter : 3600;
         message = tr("Upload limit reached. Retrying in %1 min.").arg((wait + 59) / 60);
@@ -377,8 +410,9 @@ void SyncManager::handleUploadResult(const QString &path, const SnapshotInfo &in
     s.last = rec;
     Settings::instance().setUploadRecord(path, rec);
     setStatus(path, Status::Error, message);
-    emit log(LogLevel::Error, tr("%1: %2").arg(who, message));
-    if (Settings::instance().notifications())
+    const bool retryingFull = outcome == "missing_base" && info.base;
+    emit log(retryingFull ? LogLevel::Warning : LogLevel::Error, tr("%1: %2").arg(who, message));
+    if (Settings::instance().notifications() && !retryingFull)
         emit notify(tr("WorldCodex upload failed"), message);
 }
 
@@ -431,7 +465,7 @@ void SyncManager::buildShareString(const QString &path, const std::function<void
         watcher->deleteLater();
         done(r.ok, r.ok ? r.upload.shareString : r.error);
     });
-    watcher->setFuture(QtConcurrent::run(prepareFile, path));
+    watcher->setFuture(QtConcurrent::run([path] { return prepareFile(path); }));
 }
 
 } // namespace wcx

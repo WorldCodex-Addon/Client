@@ -1,8 +1,10 @@
 #include "ShareString.h"
 #include "SavedVariables.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QRegularExpression>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -125,6 +127,18 @@ LuaValue decodeDays(const std::string &hdFull) {
     }
     return days;
 }
+
+// Days of a price history ({ day: { mi, md, ... } }) from day `from` on.
+LuaValue daysFrom(const LuaValue &days, double from) {
+    LuaValue out = LuaValue::newTable();
+    for (const auto &[day, d] : days.table())
+        if (day.isNumber() && day.number() >= from)
+            out.set(day, d);
+    return out;
+}
+
+constexpr double kSecondsPerDay = 86400;
+constexpr int kDeltaPriceDays = 14; // Report.AH_HISTORY_DAYS
 
 LuaValue pick(const LuaValue &rec, std::initializer_list<const char *> keys) {
     LuaValue out = LuaValue::newTable();
@@ -295,13 +309,29 @@ QString qs(const LuaValue &v) { return QString::fromStdString(v.toString()); }
 
 } // namespace
 
-LuaValue snapshotFromSaved(const LuaValue &db) {
+LuaValue snapshotFromSaved(const LuaValue &db, std::optional<qint64> since) {
     const LuaValue &meta = db["meta"];
     const LuaValue &items = db["items"];
 
+    // Store.Snapshot's Changed: every record of a full snapshot, else those changed after `since`
+    const auto changed = [&since](const LuaValue &rec) {
+        return !since || !rec["rv"].isNumber() || rec["rv"].toNumber() > static_cast<double>(*since);
+    };
+    // a delta's price days: from the day its base was sealed on (that day's rollup kept growing), at most
+    // the last 14 days; Report.ExportString, Store PriceHistory
+    double fromDay = 0;
+    if (since) {
+        const double now = meta["saved"].isNumber() ? meta["saved"].toNumber()
+                                                    : static_cast<double>(QDateTime::currentSecsSinceEpoch());
+        fromDay = std::floor(now / kSecondsPerDay) - kDeltaPriceDays + 1;
+        const LuaValue &sealedAt = meta["sealedAt"][static_cast<double>(*since)];
+        if (sealedAt.isNumber())
+            fromDay = std::max(fromDay, std::floor(sealedAt.toNumber() / kSecondsPerDay));
+    }
+
     LuaValue src = LuaValue::newTable();
     for (const auto &[key, rec] : db["sources"].table()) {
-        if (!rec.isTable())
+        if (!rec.isTable() || !changed(rec))
             continue;
         long long n = base(rec);
         if (n <= 0)
@@ -334,7 +364,7 @@ LuaValue snapshotFromSaved(const LuaValue &db) {
 
     LuaValue vendors = LuaValue::newTable();
     for (const auto &[npc, v] : db["vendors"].table()) {
-        if (v.isTable() && v["i"].isTable()) {
+        if (v.isTable() && v["i"].isTable() && changed(v)) {
             LuaValue e = LuaValue::newTable();
             e.set("nm", v["nm"]);
             e.set("sp", tableOrEmpty(v["sp"]));
@@ -346,41 +376,46 @@ LuaValue snapshotFromSaved(const LuaValue &db) {
     LuaValue ah = LuaValue::newTable();
     LuaValue ahd = LuaValue::newTable();
     for (const auto &[id, r] : db["ah"].table()) {
-        if (!r.isTable())
+        if (!r.isTable() || !changed(r))
             continue;
         if (r["last"].isTable())
             ah.set(id, r["last"]);
+        LuaValue days;
         if (r["days"].isTable())
-            ahd.set(id, r["days"]);
+            days = r["days"];
         else if (r["hd"].isString())
-            ahd.set(id, decodeDays(r["hd"].toString()));
+            days = decodeDays(r["hd"].toString());
+        if (since && days.isTable())
+            days = daysFrom(days, fromDay);
+        if (days.isTable())
+            ahd.set(id, days);
     }
 
     LuaValue itemsOut = LuaValue::newTable();
     for (const auto &[id, e] : items.table()) {
-        if (e.isTable() && e["n"].truthy())
+        if (e.isTable() && e["n"].truthy() && changed(e))
             itemsOut.set(id, pick(e, {"n", "ql", "v", "il", "rq", "cl", "sc", "eq", "ic", "sk", "bd", "iv", "du", "set",
                                       "un", "us", "st", "wd", "fx"}));
     }
 
     LuaValue npcs = LuaValue::newTable();
     for (const auto &[key, r] : db["npcs"].table())
-        if (r.isTable())
+        if (r.isTable() && changed(r))
             npcs.set(key, pick(r, {"nm", "sp", "lv", "cl", "r", "f"}));
 
     LuaValue recipes = LuaValue::newTable();
     for (const auto &[key, r] : db["recipes"].table())
-        if (r.isTable())
+        if (r.isTable() && changed(r))
             recipes.set(key, pick(r, {"pf", "mn", "mx", "r", "sid"}));
 
     LuaValue spells = LuaValue::newTable();
     for (const auto &[id, r] : db["spells"].table())
-        if (r.isTable() && r["n"].truthy())
+        if (r.isTable() && r["n"].truthy() && changed(r))
             spells.set(id, pick(r, {"n", "rk", "ic", "ds"}));
 
     LuaValue trainers = LuaValue::newTable();
     for (const auto &[npc, r] : db["trainers"].table()) {
-        if (!r.isTable() || !r["s"].isTable() || r["s"].table().empty())
+        if (!r.isTable() || !r["s"].isTable() || r["s"].table().empty() || !changed(r))
             continue;
         LuaValue services = LuaValue::newTable();
         for (const auto &[k, e] : r["s"].table())
@@ -392,7 +427,9 @@ LuaValue snapshotFromSaved(const LuaValue &db) {
     }
 
     LuaValue snap = LuaValue::newTable();
-    snap.set("v", 1);
+    snap.set("v", since ? 2 : 1);
+    if (since)
+        snap.set("base", static_cast<double>(*since));
     snap.set("uid", meta["uid"]);
     snap.set("rev", meta.has("rev") ? meta["rev"] : LuaValue(0));
     snap.set("t", meta.has("saved") ? meta["saved"] : LuaValue(0));
@@ -409,6 +446,14 @@ LuaValue snapshotFromSaved(const LuaValue &db) {
     snap.set("rl", meta["realm"]);
     snap.set("fc", meta["faction"]);
     return snap;
+}
+
+std::optional<qint64> deltaBaseOf(const LuaValue &db) {
+    const LuaValue &meta = db["meta"];
+    const double rev = meta["rev"].toNumber();
+    if (!meta["rvInit"].truthy() || rev <= 0 || meta["sealed"].toNumber() < rev)
+        return std::nullopt;
+    return static_cast<qint64>(rev);
 }
 
 std::string serialize(const LuaValue &value) {
@@ -477,7 +522,7 @@ SnapshotInfo describeSnapshot(const LuaValue &snap) {
     return info;
 }
 
-PreparedUpload prepareUploadFromText(std::string_view text) {
+PreparedUpload prepareUploadFromText(std::string_view text, const std::optional<DeltaBase> &base) {
     LuaTable vars;
     try {
         vars = parseSavedVariables(text);
@@ -489,12 +534,20 @@ PreparedUpload prepareUploadFromText(std::string_view text) {
         it = vars.find(LuaKey("ItemsDB")); // name before the rename
     if (it == vars.end() || !it->second.isTable())
         throw std::runtime_error("The file contains no WorldCodexDB table.");
-    LuaValue snap = snapshotFromSaved(it->second);
-    if (!snap["uid"].truthy())
+    const LuaValue &db = it->second;
+    const LuaValue &meta = db["meta"];
+    if (!meta["uid"].truthy())
         throw std::runtime_error("The file has no installation id yet. Log in once with the addon enabled.");
-    PreparedUpload out{encodeShareString(snap), describeSnapshot(snap), {}};
+    // a delta needs the addon's change tracking and a base of this installation older than the file
+    std::optional<qint64> since;
+    if (base && meta["rvInit"].truthy() && meta["uid"].isString() &&
+        QString::fromStdString(meta["uid"].toString()) == base->uid && base->rev > 0 &&
+        static_cast<double>(base->rev) < meta["rev"].toNumber())
+        since = base->rev;
+    LuaValue snap = snapshotFromSaved(db, since);
+    PreparedUpload out{encodeShareString(snap), describeSnapshot(snap), {}, deltaBaseOf(db)};
     // map names: { [mapId] = "Elwynn Forest" } or { [mapId] = { n = "..." } }
-    for (const auto &[id, v] : it->second["maps"].table()) {
+    for (const auto &[id, v] : db["maps"].table()) {
         if (!id.isNumber())
             continue;
         std::string name;
@@ -510,12 +563,12 @@ PreparedUpload prepareUploadFromText(std::string_view text) {
     return out;
 }
 
-PreparedUpload prepareUploadFromFile(const QString &path) {
+PreparedUpload prepareUploadFromFile(const QString &path, const std::optional<DeltaBase> &base) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         throw std::runtime_error("Cannot open " + path.toStdString() + ": " + f.errorString().toStdString());
     QByteArray data = f.readAll();
-    return prepareUploadFromText(std::string_view(data.constData(), static_cast<size_t>(data.size())));
+    return prepareUploadFromText(std::string_view(data.constData(), static_cast<size_t>(data.size())), base);
 }
 
 } // namespace wcx

@@ -101,19 +101,7 @@ SyncPage::SyncPage(QWidget *parent) : QWidget(parent), m_token(new QLabel(this))
     for (int c = 0; c < ColCount - 1; ++c)
         m_files->header()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
     vl->addWidget(m_files, 1);
-    auto *bl = new QHBoxLayout;
-    m_uploadSelected = new QPushButton(style::icon("go-up"), tr("Upload now"), filesBox);
-    m_uploadSelected->setToolTip(tr("Uploads the selected file even if this revision was uploaded before"));
-    auto *uploadAll = new QPushButton(tr("Upload all"), filesBox);
-    m_copy = new QPushButton(tr("Copy share string"), filesBox);
-    m_copy->setToolTip(tr("Copies the share string, e.g. to paste it on the website"));
-    auto *openDir = new QPushButton(tr("Show in folder"), filesBox);
-    bl->addWidget(m_uploadSelected);
-    bl->addWidget(uploadAll);
-    bl->addStretch();
-    bl->addWidget(m_copy);
-    bl->addWidget(openDir);
-    vl->addLayout(bl);
+    vl->addLayout(createFileButtons(filesBox));
 
     // --- manual share string + log side by side
     auto *bottom = new QSplitter(Qt::Horizontal, split);
@@ -196,10 +184,67 @@ SyncPage::SyncPage(QWidget *parent) : QWidget(parent), m_token(new QLabel(this))
         sourcesChanged();
     });
 
+    connect(sendShare, &QPushButton::clicked, this, [this, sendShare] {
+        const QString text = m_share->toPlainText().trimmed();
+        if (text.isEmpty())
+            return;
+        sendShare->setEnabled(false);
+        SyncManager::instance().uploadShareString(text, [this, sendShare](bool ok, const QString &msg) {
+            sendShare->setEnabled(true);
+            if (ok)
+                m_share->clear();
+            else
+                QMessageBox::warning(this, tr("Upload failed"), msg);
+        });
+    });
+    connect(m_files, &QTreeWidget::itemSelectionChanged, this, [this] {
+        const bool any = !selectedFile().isEmpty();
+        m_uploadSelected->setEnabled(any);
+        m_uploadFull->setEnabled(any);
+        m_copy->setEnabled(any);
+    });
+
+    connect(&sync, &SyncManager::filesChanged, this, &SyncPage::reloadFiles);
+    connect(&sync, &SyncManager::fileUpdated, this, &SyncPage::updateFile);
+    connect(&sync, &SyncManager::log, this, &SyncPage::appendLog);
+
+    reloadFolders();
+    reloadFiles();
+    updateTokenLabel();
+    m_uploadSelected->setEnabled(false);
+    m_uploadFull->setEnabled(false);
+    m_copy->setEnabled(false);
+}
+
+// The buttons below the file list: upload (changes or everything), copy the share string, open the folder.
+QLayout *SyncPage::createFileButtons(QWidget *parent) {
+    auto *bl = new QHBoxLayout;
+    m_uploadSelected = new QPushButton(style::icon("go-up"), tr("Upload now"), parent);
+    m_uploadSelected->setToolTip(tr("Uploads the selected file even if this revision was uploaded before. Only what "
+                                    "changed since the last upload is sent."));
+    m_uploadFull = new QPushButton(tr("Full upload"), parent);
+    m_uploadFull->setToolTip(tr("Uploads all data of the selected file, not only what changed. Use it when the "
+                                "website lost earlier uploads or after you pruned records in game."));
+    auto *uploadAll = new QPushButton(tr("Upload all"), parent);
+    m_copy = new QPushButton(tr("Copy share string"), parent);
+    m_copy->setToolTip(tr("Copies the share string with all data, e.g. to paste it on the website"));
+    auto *openDir = new QPushButton(tr("Show in folder"), parent);
+    bl->addWidget(m_uploadSelected);
+    bl->addWidget(m_uploadFull);
+    bl->addWidget(uploadAll);
+    bl->addStretch();
+    bl->addWidget(m_copy);
+    bl->addWidget(openDir);
+
     connect(m_uploadSelected, &QPushButton::clicked, this, [this] {
         const QString f = selectedFile();
         if (!f.isEmpty())
             SyncManager::instance().uploadNow(f);
+    });
+    connect(m_uploadFull, &QPushButton::clicked, this, [this] {
+        const QString f = selectedFile();
+        if (!f.isEmpty())
+            SyncManager::instance().uploadNow(f, true);
     });
     connect(uploadAll, &QPushButton::clicked, this, [] { SyncManager::instance().uploadAll(true); });
     connect(m_copy, &QPushButton::clicked, this, [this] {
@@ -222,34 +267,7 @@ SyncPage::SyncPage(QWidget *parent) : QWidget(parent), m_token(new QLabel(this))
         if (!f.isEmpty())
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(f).absolutePath()));
     });
-    connect(sendShare, &QPushButton::clicked, this, [this, sendShare] {
-        const QString text = m_share->toPlainText().trimmed();
-        if (text.isEmpty())
-            return;
-        sendShare->setEnabled(false);
-        SyncManager::instance().uploadShareString(text, [this, sendShare](bool ok, const QString &msg) {
-            sendShare->setEnabled(true);
-            if (ok)
-                m_share->clear();
-            else
-                QMessageBox::warning(this, tr("Upload failed"), msg);
-        });
-    });
-    connect(m_files, &QTreeWidget::itemSelectionChanged, this, [this] {
-        const bool any = !selectedFile().isEmpty();
-        m_uploadSelected->setEnabled(any);
-        m_copy->setEnabled(any);
-    });
-
-    connect(&sync, &SyncManager::filesChanged, this, &SyncPage::reloadFiles);
-    connect(&sync, &SyncManager::fileUpdated, this, &SyncPage::updateFile);
-    connect(&sync, &SyncManager::log, this, &SyncPage::appendLog);
-
-    reloadFolders();
-    reloadFiles();
-    updateTokenLabel();
-    m_uploadSelected->setEnabled(false);
-    m_copy->setEnabled(false);
+    return bl;
 }
 
 void SyncPage::sourcesChanged() {
@@ -303,12 +321,15 @@ void SyncPage::updateFile(const QString &path) {
         item->setText(Folder, f->flavor.isEmpty() ? QStringLiteral("–") : f->flavor);
         const qint64 rev = f->info ? f->info->rev : f->last.rev;
         item->setText(Revision, rev >= 0 ? QString::number(rev) : QString());
-        if (f->info)
-            item->setText(Contents, tr("%1 sources, %2 items, %3 vendors, %4 prices")
-                                        .arg(f->info->sources)
-                                        .arg(f->info->items)
-                                        .arg(f->info->vendors)
-                                        .arg(f->info->prices));
+        if (f->info) {
+            const QString counts = tr("%1 sources, %2 items, %3 vendors, %4 prices")
+                                       .arg(f->info->sources)
+                                       .arg(f->info->items)
+                                       .arg(f->info->vendors)
+                                       .arg(f->info->prices);
+            item->setText(Contents,
+                          f->info->base ? tr("Changed since revision %1: %2").arg(*f->info->base).arg(counts) : counts);
+        }
         item->setText(LastUpload,
                       f->last.at.isValid() ? QLocale().toString(f->last.at, QLocale::ShortFormat) : tr("never"));
         item->setText(Status, statusIcon(f->status) + f->statusText);

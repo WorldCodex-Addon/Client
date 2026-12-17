@@ -8,6 +8,7 @@ class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
+class QLayout;
 class QPushButton;
 class QTreeWidget;
 
@@ -23,6 +24,7 @@ signals:
     void tokenSettingsRequested();
 
 private:
+    QLayout *createFileButtons(QWidget *parent);
     void sourcesChanged(); // folders or extra files changed: show them and rescan
     void reloadFolders();
     void reloadFiles();
@@ -32,11 +34,12 @@ private:
     QString selectedFile() const;
 
     QCheckBox *m_auto;
+    QPushButton *m_uploadFull = nullptr;
     QLabel *m_token;
     QListWidget *m_folders;
     QTreeWidget *m_files;
-    QPushButton *m_uploadSelected;
-    QPushButton *m_copy;
+    QPushButton *m_uploadSelected = nullptr;
+    QPushButton *m_copy = nullptr;
     QPlainTextEdit *m_share;
     QPlainTextEdit *m_log;
 };

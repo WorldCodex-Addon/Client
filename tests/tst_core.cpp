@@ -148,6 +148,71 @@ private slots:
         QVERIFY(raw == back);
     }
 
+    // Deltas (interface.md §3.6): only records with rv > base, price days from the base's seal day.
+    void buildsDeltaUploads() {
+        const std::string_view text = R"(WorldCodexDB = {
+            meta = { uid = "abcd1234abcd1234", rev = 50, sealed = 50, rvInit = true, saved = 1763424100,
+                     sealedAt = { [40] = 1762992005 } },
+            sources = {
+                [1] = { name = "Old", kind = "mob", kills = 5, attempts = 5, loot = {}, rv = 30 },
+                [2] = { name = "New", kind = "mob", kills = 3, attempts = 3, loot = {}, rv = 45 },
+                [3] = { name = "No rv", kind = "herb", attempts = 2, loot = {} },
+            },
+            items = { [10] = { n = "Old item", rv = 10 }, [11] = { n = "New item", rv = 41 } },
+            ah = {
+                [10] = { last = { t = 1, md = 5 }, rv = 50,
+                         hd = "20390:1,2,3,4,5,1;20404:1,2,3,4,5,1;20405:1,2,3,4,5,1;20410:1,2,3,4,5,1" },
+                [11] = { last = { t = 1, md = 5 }, rv = 40 },
+            },
+            vendors = { [5] = { nm = "V", i = { [10] = { p = 1 } }, rv = 20 } },
+        })";
+        // saved on day 20410, base 40 sealed on day 20405
+        const auto dayKeys = [](const LuaValue &days) {
+            QList<int> out;
+            for (const auto &[day, d] : days.table())
+                out << static_cast<int>(day.number());
+            return out;
+        };
+
+        PreparedUpload up = prepareUploadFromText(text, DeltaBase{QStringLiteral("abcd1234abcd1234"), 40});
+        QCOMPARE(up.nextBase, std::optional<qint64>(50));
+        LuaValue snap = decodeShareString(up.shareString);
+        QCOMPARE(snap["v"].toNumber(), 2.0);
+        QCOMPARE(snap["base"].toNumber(), 40.0);
+        QCOMPARE(up.info.base, std::optional<qint64>(40));
+        QVERIFY(!snap["src"].has(1));
+        QVERIFY(snap["src"].has(2));
+        QVERIFY(snap["src"].has(3)); // no rv: counts as changed
+        QVERIFY(!snap["it"].has(10));
+        QVERIFY(snap["it"].has(11));
+        QVERIFY(snap["ah"].has(10));
+        QVERIFY(!snap["ah"].has(11)); // rv 40 is in the base
+        QCOMPARE(dayKeys(snap["ahd"][10]), (QList<int>{20405, 20410}));
+        QVERIFY(snap["vd"].table().empty());
+
+        // unknown seal time: the last 14 days
+        snap = decodeShareString(
+            prepareUploadFromText(text, DeltaBase{QStringLiteral("abcd1234abcd1234"), 44}).shareString);
+        QCOMPARE(dayKeys(snap["ahd"][10]), (QList<int>{20404, 20405, 20410}));
+
+        // another installation, nothing newer than the base, or no base: a full upload with every day
+        for (const auto &base : {std::optional<DeltaBase>(DeltaBase{QStringLiteral("ffff0000ffff0000"), 40}),
+                                 std::optional<DeltaBase>(DeltaBase{QStringLiteral("abcd1234abcd1234"), 50}),
+                                 std::optional<DeltaBase>()}) {
+            snap = decodeShareString(prepareUploadFromText(text, base).shareString);
+            QCOMPARE(snap["v"].toNumber(), 1.0);
+            QVERIFY(!snap.has("base"));
+            QCOMPARE(snap["src"].table().size(), size_t{3});
+            QCOMPARE(dayKeys(snap["ahd"][10]).size(), 4);
+        }
+
+        // addon without change tracking: never a delta, and no base for one
+        const std::string old = std::string(text).replace(std::string(text).find("rvInit = true"), 13, "rvInit = nil");
+        up = prepareUploadFromText(old, DeltaBase{QStringLiteral("abcd1234abcd1234"), 40});
+        QCOMPARE(decodeShareString(up.shareString)["v"].toNumber(), 1.0);
+        QVERIFY(!up.nextBase);
+    }
+
     // A share string written by the addon itself (from merge.py's tests, old IDB1 prefix).
     void decodesAddonString() {
         const QString share = QStringLiteral(

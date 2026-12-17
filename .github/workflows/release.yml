@@ -144,7 +144,7 @@ jobs:
           mkdir -p packages
           mv WorldCodex*.AppImage "packages/WorldCodex-${{ steps.version.outputs.tag }}-Linux-x86_64.AppImage"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WorldCodex-${{ matrix.name }}
           path: packages/*
@@ -156,7 +156,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: packages
           merge-multiple: true
@@ -196,7 +196,7 @@ jobs:
           openssl pkeyutl -verify -rawin -pubin -inkey <(openssl pkey -in "$key" -pubout) -in SHA256SUMS \
             -sigfile <(base64 -d SHA256SUMS.sig)
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: packages/*
           prerelease: ${{ contains(github.ref_name, '-') }}
