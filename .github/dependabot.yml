@@ -1,0 +1,15 @@
+# Dependabot keeps the GitHub Actions in .github/workflows up to date.
+# It cannot read CMake FetchContent (QtKeychain, Monocypher, zlib) or QT_VERSION in the
+# workflows: check those by hand.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "CI"
