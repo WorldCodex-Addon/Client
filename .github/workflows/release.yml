@@ -23,7 +23,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     strategy:
-      fail-fast: true # a release needs all three
+      # Windows and Linux are required. macOS runners are often unavailable: the release then goes out
+      # without the dmg, and "Re-run failed jobs" later adds it (and re-signs SHA256SUMS).
+      fail-fast: false
       matrix:
         include:
           - name: Windows
@@ -152,10 +154,37 @@ jobs:
 
   release:
     needs: build
+    if: ${{ always() }} # also when the macOS build never got a runner; the next step decides
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - name: Check the builds
+        id: builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+            --paginate --jq '.jobs[] | "\(.name)=\(.conclusion)"')"
+          echo "$jobs"
+          result() { echo "$jobs" | sed -n "s/^$1=//p" | tail -n1; }
+          for os in Windows Linux; do
+            if [ "$(result "$os")" != success ]; then
+              echo "::error::The $os build did not succeed: no release"
+              exit 1
+            fi
+          done
+          case "$(result macOS)" in
+            success) echo "macos=true" >> "$GITHUB_OUTPUT" ;;
+            cancelled|'')
+              echo "::warning::The macOS build did not run (no runner?). Releasing without it: re-run the failed jobs to add it."
+              echo "macos=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::The macOS build failed: no release"
+              exit 1 ;;
+          esac
+
       - uses: actions/download-artifact@v8
         with:
           path: packages
@@ -207,5 +236,6 @@ jobs:
             - **Windows:** unzip `WorldCodex-${{ github.ref_name }}-Windows-x64.zip` anywhere and start `WorldCodex.exe`. Settings and the catalog are stored in the `data` folder next to it.
             - **macOS:** open the `.dmg` and drag *WorldCodex* to Applications (or anywhere). The app is not notarized: on first start, right-click → *Open*.
             - **Linux:** `chmod +x WorldCodex-*.AppImage` and run it.
+            ${{ steps.builds.outputs.macos != 'true' && '*The macOS build is not ready yet and will be added to this release later.*' || '' }}
 
             The builds are not code-signed, so Windows SmartScreen may ask once (*More info → Run anyway*).
