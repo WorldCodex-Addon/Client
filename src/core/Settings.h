@@ -54,6 +54,15 @@ public:
     QString theme() const; // system, light, dark
     void setTheme(const QString &theme);
 
+    bool updateAutoCheck() const; // look for a new release on GitHub once a day
+    void setUpdateAutoCheck(bool on);
+    bool updatePrereleases() const; // offer pre-releases (default: when this build is one)
+    void setUpdatePrereleases(bool on);
+    QString skippedVersion() const; // "Skip this version": not offered again by the automatic check
+    void setSkippedVersion(const QString &version);
+    QDateTime lastUpdateCheck() const;
+    void setLastUpdateCheck(const QDateTime &at);
+
     UploadRecord uploadRecord(const QString &file) const;
     void setUploadRecord(const QString &file, const UploadRecord &record);
 
@@ -61,6 +70,8 @@ public:
     void setWindowGeometry(const QByteArray &g);
     QByteArray splitterState(const QString &name) const;
     void setSplitterState(const QString &name, const QByteArray &s);
+
+    void sync() { m_s.sync(); } // write pending changes now, e.g. before a restart
 
 private:
     Settings() = default;

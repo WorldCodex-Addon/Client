@@ -38,6 +38,8 @@ private:
     QCheckBox *m_tray{};
     QCheckBox *m_startMin{};
     QCheckBox *m_notify{};
+    QCheckBox *m_updateCheck{};
+    QCheckBox *m_prereleases{};
     QLineEdit *m_token{};
     QLabel *m_tokenState{};
     QTableWidget *m_catalog{};

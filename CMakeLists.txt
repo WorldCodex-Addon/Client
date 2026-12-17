@@ -2,7 +2,19 @@ cmake_minimum_required(VERSION 3.21)
 
 # Release builds pass the tag's version (v1.2.3 -> 1.2.3); see .github/workflows/release.yml.
 set(WCX_RELEASE_VERSION "0.1.0" CACHE STRING "Version of the app (major.minor.patch)")
-project(WorldCodexApp VERSION ${WCX_RELEASE_VERSION} LANGUAGES CXX)
+# The full tag (v1.2.0-beta.1), so the updater knows a pre-release from the release itself. Empty: WCX_RELEASE_VERSION.
+set(WCX_RELEASE_TAG "" CACHE STRING "Release tag this build is made from")
+project(WorldCodexApp VERSION ${WCX_RELEASE_VERSION} LANGUAGES C CXX)
+
+# Updates come from the GitHub releases of this repository. Only releases whose SHA256SUMS is signed
+# with the Ed25519 key in packaging/update-signing-key.pub are installed (see README, "Releases").
+set(WCX_UPDATE_REPO "WorldCodex-Addon/Client" CACHE STRING "GitHub repository to look for updates in (owner/name)")
+set(_wcx_update_key "")
+if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/packaging/update-signing-key.pub)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/packaging/update-signing-key.pub _wcx_update_key)
+    string(STRIP "${_wcx_update_key}" _wcx_update_key)
+endif ()
+set(WCX_UPDATE_PUBLIC_KEY "${_wcx_update_key}" CACHE STRING "Base64 Ed25519 public key for update signatures")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +98,19 @@ else ()
     target_compile_definitions(qt6keychain PUBLIC QT6KEYCHAIN_STATIC_DEFINE)
 endif ()
 
+# Monocypher: Ed25519 signature check of updates (BSD-2-Clause or CC0)
+FetchContent_Declare(monocypher
+        URL https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.2.tar.gz
+        URL_HASH SHA256=bc1ca30b1b2654e4e7daf2492c0d204200e55137f23fda6b7142fd7d523bd6b4
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        ${WCX_FETCH_EXCLUDE})
+FetchContent_MakeAvailable(monocypher)
+add_library(wcx_monocypher STATIC
+        ${monocypher_SOURCE_DIR}/src/monocypher.c
+        ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c)
+target_include_directories(wcx_monocypher SYSTEM PUBLIC
+        ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
+
 # Everything except the UI: parsing, share strings, API, catalog. Shared by the app and the tests.
 add_library(wcx_core STATIC
         src/core/LuaValue.cpp src/core/LuaValue.h
@@ -97,13 +122,20 @@ add_library(wcx_core STATIC
         src/core/Catalog.cpp src/core/Catalog.h
         src/core/GameData.cpp src/core/GameData.h
         src/core/SearchSchema.cpp src/core/SearchSchema.h
+        src/core/UpdateSupport.cpp src/core/UpdateSupport.h
+        src/core/Updater.cpp src/core/Updater.h
         src/sync/SyncManager.cpp src/sync/SyncManager.h
 )
 target_include_directories(wcx_core PUBLIC src)
 target_compile_options(wcx_core PRIVATE ${WCX_WARNINGS})
 target_link_libraries(wcx_core PUBLIC
         Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql Qt6::Concurrent ZLIB::ZLIB ${WCX_KEYCHAIN_TARGET})
-target_compile_definitions(wcx_core PUBLIC WCX_VERSION="${PROJECT_VERSION}")
+target_link_libraries(wcx_core PRIVATE wcx_monocypher)
+target_compile_definitions(wcx_core PUBLIC
+        WCX_VERSION="${PROJECT_VERSION}"
+        WCX_VERSION_TAG="${WCX_RELEASE_TAG}"
+        WCX_UPDATE_REPO="${WCX_UPDATE_REPO}"
+        WCX_UPDATE_PUBLIC_KEY="${WCX_UPDATE_PUBLIC_KEY}")
 
 if (WCX_BUILD_APP)
     qt_add_executable(WorldCodexApp WIN32 MACOSX_BUNDLE
@@ -117,6 +149,7 @@ if (WCX_BUILD_APP)
             src/ui/DetailRenderer.cpp src/ui/DetailRenderer.h
             src/ui/SpawnMap.cpp src/ui/SpawnMap.h
             src/ui/SettingsDialog.cpp src/ui/SettingsDialog.h
+            src/ui/UpdateDialog.cpp src/ui/UpdateDialog.h
             src/ui/Style.cpp src/ui/Style.h
             src/ui/Chrome.cpp src/ui/Chrome.h
             resources/resources.qrc

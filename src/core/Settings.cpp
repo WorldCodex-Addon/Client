@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "UpdateSupport.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -70,6 +71,17 @@ QString Settings::locale() const { return m_s.value("ui/locale", "enUS").toStrin
 void Settings::setLocale(const QString &locale) { m_s.setValue("ui/locale", locale); }
 QString Settings::theme() const { return m_s.value("ui/theme", "system").toString(); }
 void Settings::setTheme(const QString &theme) { m_s.setValue("ui/theme", theme); }
+
+bool Settings::updateAutoCheck() const { return m_s.value("update/autoCheck", true).toBool(); }
+void Settings::setUpdateAutoCheck(bool on) { m_s.setValue("update/autoCheck", on); }
+bool Settings::updatePrereleases() const {
+    return m_s.value("update/prereleases", update::isPrerelease(update::currentVersion())).toBool();
+}
+void Settings::setUpdatePrereleases(bool on) { m_s.setValue("update/prereleases", on); }
+QString Settings::skippedVersion() const { return m_s.value("update/skipped").toString(); }
+void Settings::setSkippedVersion(const QString &version) { m_s.setValue("update/skipped", version); }
+QDateTime Settings::lastUpdateCheck() const { return m_s.value("update/lastCheck").toDateTime(); }
+void Settings::setLastUpdateCheck(const QDateTime &at) { m_s.setValue("update/lastCheck", at); }
 
 UploadRecord Settings::uploadRecord(const QString &file) const {
     const QString k = fileKey(file);

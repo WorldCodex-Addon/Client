@@ -2,11 +2,17 @@
 #include "core/SavedVariables.h"
 #include "core/SearchSchema.h"
 #include "core/ShareString.h"
+#include "core/UpdateSupport.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 #include <clocale>
+#include <zlib.h>
 
 using namespace wcx;
 
@@ -16,6 +22,64 @@ QByteArray readFixture(const QString &name) {
     if (!f.open(QIODevice::ReadOnly))
         qFatal("missing fixture %s", qPrintable(name));
     return f.readAll();
+}
+
+// A minimal ZIP writer for the extractor test: stored or raw-deflated entries.
+class ZipWriter {
+public:
+    void add(const QByteArray &name, const QByteArray &content, bool compress) {
+        QByteArray packed = content;
+        quint16 method = 0;
+        if (compress) {
+            z_stream zs{};
+            deflateInit2(&zs, Z_BEST_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+            packed.resize(static_cast<qsizetype>(deflateBound(&zs, static_cast<uLong>(content.size()))));
+            zs.next_in = reinterpret_cast<Bytef *>(
+                const_cast<char *>(content.constData())); // NOLINT(cppcoreguidelines-pro-type-const-cast): zlib's API
+            zs.avail_in = static_cast<uInt>(content.size());
+            zs.next_out = reinterpret_cast<Bytef *>(packed.data());
+            zs.avail_out = static_cast<uInt>(packed.size());
+            deflate(&zs, Z_FINISH);
+            packed.resize(static_cast<qsizetype>(zs.total_out));
+            deflateEnd(&zs);
+            method = 8;
+        }
+        const auto crc = static_cast<quint32>(
+            crc32(0L, reinterpret_cast<const Bytef *>(content.constData()), static_cast<uInt>(content.size())));
+        const auto offset = static_cast<quint32>(m_data.size());
+        m_data += le32(0x04034b50) + le16(20) + le16(0) + le16(method) + le32(0) + le32(crc) +
+                  le32(static_cast<quint32>(packed.size())) + le32(static_cast<quint32>(content.size())) +
+                  le16(static_cast<quint16>(name.size())) + le16(0) + name + packed;
+        m_central += le32(0x02014b50) + le16(20) + le16(20) + le16(0) + le16(method) + le32(0) + le32(crc) +
+                     le32(static_cast<quint32>(packed.size())) + le32(static_cast<quint32>(content.size())) +
+                     le16(static_cast<quint16>(name.size())) + le16(0) + le16(0) + le16(0) + le16(0) + le32(0) +
+                     le32(offset) + name;
+        ++m_count;
+    }
+    QByteArray finish() const {
+        return m_data + m_central + le32(0x06054b50) + le16(0) + le16(0) + le16(m_count) + le16(m_count) +
+               le32(static_cast<quint32>(m_central.size())) + le32(static_cast<quint32>(m_data.size())) + le16(0);
+    }
+
+private:
+    static QByteArray le16(quint16 v) {
+        QByteArray b(2, '\0');
+        qToLittleEndian(v, b.data());
+        return b;
+    }
+    static QByteArray le32(quint32 v) {
+        QByteArray b(4, '\0');
+        qToLittleEndian(v, b.data());
+        return b;
+    }
+    QByteArray m_data;
+    QByteArray m_central;
+    quint16 m_count = 0;
+};
+
+bool writeFile(const QString &path, const QByteArray &data) {
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
 }
 } // namespace
 
@@ -179,6 +243,115 @@ private slots:
         QVERIFY(!schema::matches(EntityType::Npc, QJsonObject{{"creature_type_id", QJsonValue::Null}}, beasts));
         QCOMPARE(game::factionName(72), QStringLiteral("Stormwind"));
         QCOMPARE(game::factionName(99999), QStringLiteral("Faction 99999"));
+    }
+    void comparesVersions() {
+        using update::compareVersions;
+        QCOMPARE(compareVersions(u"1.2.0", u"1.2.0"), 0);
+        QCOMPARE(compareVersions(u"v1.2", u"1.2.0"), 0);
+        QCOMPARE(compareVersions(u"1.10.0", u"1.9.3"), 1);
+        QCOMPARE(compareVersions(u"0.1.0", u"1.0.0"), -1);
+        QCOMPARE(compareVersions(u"1.2.0-beta.1", u"1.2.0"), -1);
+        QCOMPARE(compareVersions(u"1.2.0-beta.2", u"1.2.0-beta.10"), -1);
+        QCOMPARE(compareVersions(u"1.2.0-beta.2", u"1.2.0-rc.1"), -1);
+        QCOMPARE(compareVersions(u"1.2.0-1", u"1.2.0-alpha"), -1);
+        QCOMPARE(compareVersions(u"1.2.0-beta", u"1.2.0-beta.1"), -1);
+        QCOMPARE(compareVersions(u"1.2.0+build5", u"1.2.0"), 0);
+        QCOMPARE(compareVersions(u"v1.0.0-RC2", u"v1.0.0-RC10"), -1);
+        QCOMPARE(compareVersions(u"v1.0.0-RC2", u"1.0.0-rc2"), 0);
+        QCOMPARE(compareVersions(u"v1.0.0-RC2", u"v1.0.0"), -1);
+        QVERIFY(update::isPrerelease(u"v1.2.0-rc.1"));
+        QVERIFY(!update::isPrerelease(u"1.2.0"));
+    }
+
+    void picksNewestRelease() {
+        auto release = [](const QString &tag, bool pre, bool draft = false) {
+            return QJsonObject{
+                {"tag_name", tag},
+                {"prerelease", pre},
+                {"draft", draft},
+                {"body", "notes " + tag},
+                {"html_url", "https://github.com/o/r/releases/tag/" + tag},
+                {"assets",
+                 QJsonArray{
+                     QJsonObject{{"name", "WorldCodex-" + tag + "-Linux-x86_64.AppImage"},
+                                 {"browser_download_url", "https://example.invalid/" + tag + "/app"},
+                                 {"size", 1234}},
+                     QJsonObject{{"name", "SHA256SUMS"}, {"browser_download_url", "https://example.invalid/sums"}},
+                     QJsonObject{{"name", "SHA256SUMS.sig"}, {"browser_download_url", "https://example.invalid/sig"}},
+                 }},
+            };
+        };
+        const QJsonArray list{release("v1.4.0", false, true), release("v1.3.0-beta.1", true), release("v1.2.0", false),
+                              release("v1.1.0", false), release("not-a-version", false)};
+        const QString suffix = QStringLiteral("-Linux-x86_64.AppImage");
+
+        update::Release r = update::pickRelease(list, "1.1.0", false, suffix);
+        QCOMPARE(r.version, QStringLiteral("1.2.0"));
+        QCOMPARE(r.assetName, QStringLiteral("WorldCodex-v1.2.0-Linux-x86_64.AppImage"));
+        QCOMPARE(r.assetSize, 1234);
+        QCOMPARE(r.checksumsUrl, QUrl("https://example.invalid/sums"));
+        QCOMPARE(r.signatureUrl, QUrl("https://example.invalid/sig"));
+        QCOMPARE(r.notes, QStringLiteral("notes v1.2.0"));
+
+        QCOMPARE(update::pickRelease(list, "1.1.0", true, suffix).version, QStringLiteral("1.3.0-beta.1"));
+        QVERIFY(!update::pickRelease(list, "1.2.0", false, suffix).isValid());
+        QVERIFY(update::pickRelease(list, "1.1.0", false, "-macOS.dmg").assetName.isEmpty());
+    }
+
+    void verifiesSignedChecksums() {
+        // made with: openssl genpkey -algorithm ed25519; openssl pkeyutl -sign -rawin
+        const QByteArray sums = "abc123  WorldCodex-v9.9.9-Linux-x86_64.AppImage\n";
+        const QByteArray key = "c5IWnnvYuBzP1zs4ygDhWFFPRbUad7VWBWZpBo6d+tA=";
+        const QByteArray sig =
+            "+LOchdWopNnqodpy/ltsvqSYAnRhDOG72BkuMsMjE4mOz8lRtnLdc5xlmfvttSxjKKqYzV+cTMQ4beU9VGBxBg==\n";
+        QVERIFY(update::verifySignature(sums, sig, key));
+        QVERIFY(!update::verifySignature(sums + "x", sig, key));
+        QVERIFY(!update::verifySignature(sums, sig, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+        QVERIFY(!update::verifySignature(sums, "not base64!", key));
+        QVERIFY(!update::verifySignature(sums, sig, QByteArray()));
+
+        const QByteArray hash(64, 'A');
+        const auto parsed =
+            update::parseChecksums(hash + "  a.zip\n" + QByteArray(64, 'b') + " *b c.AppImage\r\nbad line\n");
+        QCOMPARE(parsed.size(), 2);
+        QCOMPARE(parsed.value("a.zip"), QByteArray(64, 'a'));
+        QCOMPARE(parsed.value("b c.AppImage"), QByteArray(64, 'b'));
+    }
+
+    void extractsZip() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray big = QByteArray("WorldCodex ").repeated(5000);
+        ZipWriter w;
+        w.add("App/", {}, false);
+        w.add("App/WorldCodex.exe", "MZ stored", false);
+        w.add(R"(App\plugins\platforms\qwindows.dll)", big, true); // Windows-style separators
+        w.add("App/empty.txt", {}, true);
+        const QString zip = dir.filePath("a.zip");
+        QVERIFY(writeFile(zip, w.finish()));
+
+        QString error;
+        QVERIFY2(update::extractZip(zip, dir.filePath("out"), &error), qPrintable(error));
+        QFile exe(dir.filePath("out/App/WorldCodex.exe"));
+        QVERIFY(exe.open(QIODevice::ReadOnly));
+        QCOMPARE(exe.readAll(), QByteArray("MZ stored"));
+        QFile dll(dir.filePath("out/App/plugins/platforms/qwindows.dll"));
+        QVERIFY(dll.open(QIODevice::ReadOnly));
+        QCOMPARE(dll.readAll(), big);
+        QVERIFY(QFileInfo::exists(dir.filePath("out/App/empty.txt")));
+
+        for (const QByteArray &evil :
+             {QByteArray("../evil.txt"), QByteArray("/abs.txt"), QByteArray("a/../../x"), QByteArray("C:/x.txt")}) {
+            ZipWriter bad;
+            bad.add(evil, "x", false);
+            const QString badZip = dir.filePath("bad.zip");
+            QVERIFY(writeFile(badZip, bad.finish()));
+            QVERIFY2(!update::extractZip(badZip, dir.filePath("bad"), &error), evil.constData());
+        }
+        QVERIFY(!QFileInfo::exists(dir.filePath("evil.txt")));
+
+        QVERIFY(writeFile(zip, "this is not a zip file"));
+        QVERIFY(!update::extractZip(zip, dir.filePath("out2"), &error));
     }
 };
 

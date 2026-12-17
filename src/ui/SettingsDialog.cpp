@@ -113,6 +113,13 @@ QWidget *SettingsDialog::buildGeneral() {
     f->addRow(QString(), m_tray);
     f->addRow(QString(), m_startMin);
     f->addRow(QString(), m_notify);
+
+    m_updateCheck = new QCheckBox(tr("Check for new versions once a day"));
+    m_updateCheck->setChecked(s.updateAutoCheck());
+    m_prereleases = new QCheckBox(tr("Include pre-releases (beta versions)"));
+    m_prereleases->setChecked(s.updatePrereleases());
+    f->addRow(tr("Updates"), m_updateCheck);
+    f->addRow(QString(), m_prereleases);
     return w;
 }
 
@@ -297,6 +304,8 @@ void SettingsDialog::apply() {
     s.setCloseToTray(m_tray->isChecked());
     s.setStartMinimized(m_startMin->isChecked());
     s.setNotifications(m_notify->isChecked());
+    s.setUpdateAutoCheck(m_updateCheck->isChecked());
+    s.setUpdatePrereleases(m_prereleases->isChecked());
     // a token typed but not saved with the button
     if (!m_token->text().trimmed().isEmpty()) {
         TokenStore::instance().setToken(m_token->text());

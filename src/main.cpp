@@ -2,6 +2,7 @@
 #include "core/Catalog.h"
 #include "core/Settings.h"
 #include "core/TokenStore.h"
+#include "core/Updater.h"
 #include "sync/SyncManager.h"
 #include "ui/MainWindow.h"
 #include "ui/Style.h"
@@ -11,6 +12,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMessageBox>
+#include <QTimer>
 
 using namespace wcx;
 
@@ -39,7 +41,7 @@ int main(int argc, char *argv[]) {
     QApplication::setOrganizationDomain(QStringLiteral("worldcodex.net"));
     QApplication::setApplicationName(QStringLiteral("WorldCodex App"));
     QApplication::setApplicationDisplayName(QStringLiteral("WorldCodex"));
-    QApplication::setApplicationVersion(QStringLiteral(WCX_VERSION));
+    QApplication::setApplicationVersion(update::currentVersion());
     QApplication::setDesktopFileName(QStringLiteral("net.worldcodex.App"));
     QApplication::setWindowIcon(style::appIcon());
     Settings::enablePortableModeIfRequested(); // before anything reads settings
@@ -98,5 +100,13 @@ int main(int argc, char *argv[]) {
     else
         QObject::connect(&TokenStore::instance(), &TokenStore::loaded, &app, startSync, Qt::SingleShotConnection);
 
-    return QApplication::exec();
+    // after an update the previous version may still be quitting: give it a moment
+    QTimer::singleShot(std::chrono::seconds(5), &app, &Updater::cleanupAfterUpdate);
+
+    const int rc = QApplication::exec();
+    // "Restart now" after an update: free the single-instance name first, or the new version
+    // would hand over to this one and exit
+    server.close();
+    Updater::instance().launchRestartIfRequested();
+    return rc;
 }

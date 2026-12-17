@@ -76,7 +76,7 @@ jobs:
             extra+=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
           fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DWCX_RELEASE_VERSION=${{ steps.version.outputs.number }} \
+            -DWCX_RELEASE_VERSION=${{ steps.version.outputs.number }} -DWCX_RELEASE_TAG=${{ steps.version.outputs.tag }} \
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/dist" "${extra[@]}"
 
       - name: Build
@@ -160,6 +160,41 @@ jobs:
         with:
           path: packages
           merge-multiple: true
+
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          sparse-checkout: packaging
+
+      # The apps install an update only when SHA256SUMS is signed with the key whose public half is
+      # packaging/update-signing-key.pub. The secret UPDATE_SIGNING_KEY holds the private key (PEM).
+      - name: Checksums and signature
+        working-directory: packages
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          pub=../source/packaging/update-signing-key.pub
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            if [ -s "$pub" ]; then
+              echo "::error::UPDATE_SIGNING_KEY is not set, but the apps expect signed releases ($pub)"
+              exit 1
+            fi
+            echo "::warning::No update signing key: the apps will point to this release instead of installing it"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key")
+          actual="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          if [ "$actual" != "$(tr -d '[:space:]' < "$pub" 2>/dev/null)" ]; then
+            echo "::error::UPDATE_SIGNING_KEY does not belong to $pub (its public key is $actual)"
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in SHA256SUMS | base64 -w0 > SHA256SUMS.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey <(openssl pkey -in "$key" -pubout) -in SHA256SUMS \
+            -sigfile <(base64 -d SHA256SUMS.sig)
 
       - uses: softprops/action-gh-release@v2
         with:

@@ -117,6 +117,35 @@ git push origin v1.0.0
 The tag sets the app version (`v1.0.0` → 1.0.0). Tags with a suffix (`v1.1.0-beta.1`) become pre-releases.
 Every push and pull request is also built and tested on all three systems (`.github/workflows/build.yml`).
 
+### Updates
+
+The app checks GitHub for a newer release once a day (Settings → General, or *Help → Check for updates…*)
+and shows its release notes. Pre-releases are offered only when that is switched on (it is the default in
+pre-release builds).
+
+| Build | Update |
+|---|---|
+| Linux AppImage | Installed in place: the AppImage file is replaced and the app restarts |
+| Windows portable folder | Installed in place: files are swapped (the old ones are removed on the next start); `data/` is kept |
+| macOS, builds from source, distribution packages | Opens the release page |
+
+An update is only installed when the release's `SHA256SUMS` carries a valid Ed25519 signature
+(`SHA256SUMS.sig`) for the public key in `packaging/update-signing-key.pub`, and the download matches it.
+Builds without that file only point to the release page. One-time setup:
+
+```sh
+openssl genpkey -algorithm ed25519 -out update-signing-key.pem           # keep this private, outside the repo
+openssl pkey -in update-signing-key.pem -pubout -outform DER | tail -c 32 | base64 > packaging/update-signing-key.pub
+gh secret set UPDATE_SIGNING_KEY < update-signing-key.pem                 # used by release.yml
+```
+
+`release.yml` then publishes `SHA256SUMS` and `SHA256SUMS.sig` with every release, and stops if the secret
+does not match the committed public key. If the key is lost, apps already installed cannot verify newer releases:
+users have to download one update by hand. Signing in CI protects against altered downloads. It does not protect
+against someone who can change the workflows of the repository; for that, sign `SHA256SUMS` on your own machine
+(`openssl pkeyutl -sign -rawin -inkey update-signing-key.pem -in SHA256SUMS | base64 -w0 > SHA256SUMS.sig`) and
+upload it to the release instead.
+
 **Portable mode:** if a file named `portable` sits next to the executable (the Windows zip includes one),
 settings and the catalog are stored in a `data` folder beside the app instead of the user profile. The API
 token stays in the system credential store.
@@ -143,6 +172,7 @@ token stays in the system credential store.
 | Upload outcomes (`created`, `replaced`, `unchanged`, `outdated`, `foreign_installation`, `missing_base`, …) | `src/sync/SyncManager.*` |
 | Search form definitions per type, local filters, result columns | `src/core/SearchSchema.*` |
 | Local catalog and offline detail pages (SQLite) | `src/core/Catalog.*` |
+| Update check, signature check (Monocypher, Ed25519), in-place install | `src/core/Updater.*`, `src/core/UpdateSupport.*` |
 | UI (Qt Widgets) | `src/ui/` |
 
 Uploads from SavedVariables are always full uploads (`v = 1`, the installation's lifetime totals). The server keeps
