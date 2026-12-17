@@ -39,7 +39,8 @@ QString currentVersion();
 QString assetSuffix();
 
 // The newest release in GitHub's /releases list that is newer than `current`. Drafts are left out,
-// and pre-releases unless `includePrereleases`. Returns an invalid Release when there is none.
+// and pre-releases unless `includePrereleases`, and so are releases without a file ending in `suffix`
+// (unless `suffix` is empty). Returns an invalid Release when there is none.
 Release pickRelease(const QJsonArray &releases, const QString &current, bool includePrereleases, const QString &suffix);
 
 // `sha256sum` output ("<hex>  <name>" per line) as file name -> lowercase hex hash.

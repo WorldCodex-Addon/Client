@@ -360,7 +360,22 @@ private slots:
 
         QCOMPARE(update::pickRelease(list, "1.1.0", true, suffix).version, QStringLiteral("1.3.0-beta.1"));
         QVERIFY(!update::pickRelease(list, "1.2.0", false, suffix).isValid());
-        QVERIFY(update::pickRelease(list, "1.1.0", false, "-macOS.dmg").assetName.isEmpty());
+        // no build for this platform (yet): not offered
+        QVERIFY(!update::pickRelease(list, "1.1.0", false, "-macOS.dmg").isValid());
+        // without a platform suffix the newest release is still offered, to point to its page
+        QCOMPARE(update::pickRelease(list, "1.1.0", false, QString()).version, QStringLiteral("1.2.0"));
+
+        // the newest release lacks this platform's build: fall back to the newest one that has it
+        QJsonObject withoutBuild = release("v1.5.0", false);
+        withoutBuild["assets"] = QJsonArray{
+            QJsonObject{{"name", "WorldCodex-v1.5.0-Windows-x64.zip"},
+                        {"browser_download_url", "https://example.invalid/w"}},
+            QJsonObject{{"name", "SHA256SUMS"}, {"browser_download_url", "https://example.invalid/sums"}},
+        };
+        QJsonArray partial = list;
+        partial.prepend(withoutBuild);
+        QCOMPARE(update::pickRelease(partial, "1.1.0", false, suffix).version, QStringLiteral("1.2.0"));
+        QCOMPARE(update::pickRelease(partial, "1.1.0", false, "-Windows-x64.zip").version, QStringLiteral("1.5.0"));
     }
 
     void verifiesSignedChecksums() {

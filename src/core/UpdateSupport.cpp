@@ -132,6 +132,10 @@ Release pickRelease(const QJsonArray &releases, const QString &current, bool inc
                 r.assetSize = a.value("size").toInteger();
             }
         }
+        // A release can go out before every build is attached (macOS runners are often busy): offer it
+        // here only once it has the build for this platform.
+        if (!suffix.isEmpty() && r.assetName.isEmpty())
+            continue;
         best = r;
     }
     return best;
